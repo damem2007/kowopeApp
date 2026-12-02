@@ -67,5 +67,9 @@ guestCurrencies: [],
   reportFilters: null,
   receivablesReport: null,
   reportsLoading: false,
+  emailTemplates: [],
+  emailTemplatesLoading: false,
+  selectedEmailTemplateKey: '',
+  emailTemplatePreview: null,
 };
 

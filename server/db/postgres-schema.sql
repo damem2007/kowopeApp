@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS invoices (
   tax_name TEXT NOT NULL DEFAULT 'Tax', tax_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
   tax_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
   payment_instructions TEXT NOT NULL DEFAULT '', due_date TEXT,
+  reminder_enabled SMALLINT NOT NULL DEFAULT 0 CHECK (reminder_enabled IN (0, 1)),
+  reminder_days_before_due INTEGER NOT NULL DEFAULT 3 CHECK (reminder_days_before_due BETWEEN 0 AND 90),
+  reminder_repeat_every_days INTEGER NOT NULL DEFAULT 7 CHECK (reminder_repeat_every_days BETWEEN 1 AND 365),
   status TEXT NOT NULL DEFAULT 'Draft', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   sent_at TIMESTAMPTZ, client_id TEXT REFERENCES clients(id),
   schedule_id INTEGER,
@@ -150,6 +153,16 @@ CREATE TABLE IF NOT EXISTS platform_email_templates (
   subject TEXT NOT NULL, body TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS invoice_reminder_deliveries (
+  id BIGSERIAL PRIMARY KEY,
+  invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sent_on TEXT NOT NULL,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(invoice_id, sent_on)
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_reminder_deliveries_invoice
+  ON invoice_reminder_deliveries(invoice_id, sent_at DESC);
 CREATE TABLE IF NOT EXISTS postgres_schema_migrations (
   version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   description TEXT NOT NULL
@@ -177,6 +190,9 @@ INSERT INTO platform_email_templates (id, template_key, subject, body)
 VALUES
   (gen_random_uuid()::text, 'invoice', '{{invoice_number}} from {{business_name}}',
      'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.'),
+  (gen_random_uuid()::text, 'invoice_payment_reminder',
+     'Reminder: {{invoice_number}} from {{business_name}} is due {{due_date}}',
+     'Hi {{client}}, this is a reminder that invoice {{invoice_number}} for {{amount}} is due {{due_date}}.'),
   (gen_random_uuid()::text, 'password_reset', 'Reset your Kowope password',
      'Use this link to reset your password: {{reset_link}}'),
   (gen_random_uuid()::text, 'email_verification', 'Verify your Kowope email',

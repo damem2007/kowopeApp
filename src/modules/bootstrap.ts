@@ -4,7 +4,7 @@ import { render } from '../ui/render.tsx'
 
 export async function bootKowope() {
   const authResponse = await fetch('/api/auth/status')
-  //console.log(authResponse);
+  console.log(authResponse);
   const authStatus = await authResponse.json()
   state.allowSignup = authStatus.allowSignup
   state.ownerSetupRequired = Boolean(authStatus.ownerSetupRequired)

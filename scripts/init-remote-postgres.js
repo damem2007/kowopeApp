@@ -19,6 +19,7 @@ const migrationFiles = [
   '../server/db/037-invoice-number-scope.postgres.sql',
   '../server/db/038-invoice-discount.postgres.sql',
   '../server/db/039-invoice-financial-snapshot.postgres.sql',
+  '../server/db/040-invoice-payment-reminders.postgres.sql',
 ].map(file => new URL(file, import.meta.url));
 
 let client;

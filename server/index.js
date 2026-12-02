@@ -155,8 +155,28 @@ const ensureBackupSettings = async (recipientEmail = '') => {
 };
 const templateTokens = {
     invoice: ['{{client}}', '{{business_name}}', '{{invoice_number}}', '{{amount}}', '{{due_date}}'],
+    invoice_payment_reminder: ['{{client}}', '{{business_name}}', '{{invoice_number}}', '{{amount}}', '{{due_date}}'],
     password_reset: ['{{reset_link}}'],
     email_verification: ['{{verification_link}}'],
+};
+const userEditableTemplateKeys = ['invoice', 'invoice_payment_reminder'];
+const emailTemplateDefaults = {
+    invoice: {
+        subject: '{{invoice_number}} from {{business_name}}',
+        body: 'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.',
+    },
+    invoice_payment_reminder: {
+        subject: 'Reminder: {{invoice_number}} from {{business_name}} is due {{due_date}}',
+        body: 'Hi {{client}}, this is a reminder that invoice {{invoice_number}} for {{amount}} is due {{due_date}}.',
+    },
+    password_reset: {
+        subject: 'Reset your Kowope password',
+        body: 'Use this link to reset your password: {{reset_link}}',
+    },
+    email_verification: {
+        subject: 'Verify your Kowope email',
+        body: 'Verify your email using this link: {{verification_link}}',
+    },
 };
 const validateEmailTemplate = (templateKey, subject, body) => {
     const content = `${subject || ''}\n${body || ''}`;
@@ -166,6 +186,38 @@ const validateEmailTemplate = (templateKey, subject, body) => {
 const renderEmailTemplate = (template, values) => String(template || '').replace(/\{\{([a-z_]+)\}\}/g, (_match, token) => values[token] ?? '');
 const platformEmailTemplate = async (templateKey) => await db.prepare('SELECT * FROM platform_email_templates WHERE template_key = ?').get(templateKey);
 const userEmailTemplate = async (userId, templateKey) => await db.prepare('SELECT * FROM email_templates WHERE user_id = ? AND template_key = ?').get(userId, templateKey);
+const ensurePlatformEmailTemplateDefaults = async () => {
+    const insertTemplate = db.prepare(`INSERT INTO platform_email_templates (id, template_key, subject, body)
+        VALUES (?, ?, ?, ?) ON CONFLICT(template_key) DO NOTHING`);
+    for (const [templateKey, template] of Object.entries(emailTemplateDefaults)) {
+        await insertTemplate.run(crypto.randomUUID(), templateKey, template.subject, template.body);
+    }
+};
+const ensureUserEmailTemplates = async (userId) => {
+    await ensurePlatformEmailTemplateDefaults();
+    const platformTemplates = await db.prepare(`SELECT template_key, subject, body FROM platform_email_templates
+        WHERE template_key IN (?, ?)`)
+        .all(...userEditableTemplateKeys);
+    const templatesByKey = new Map(platformTemplates.map(template => [template.template_key, template]));
+    const insertTemplate = db.prepare(`INSERT INTO email_templates (id, user_id, template_key, subject, body, updated_at)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(user_id, template_key) DO NOTHING`);
+    for (const templateKey of userEditableTemplateKeys) {
+        const template = templatesByKey.get(templateKey) || emailTemplateDefaults[templateKey];
+        await insertTemplate.run(crypto.randomUUID(), userId, templateKey, template.subject, template.body);
+    }
+    return await db.prepare(`SELECT template_key AS "templateKey", subject, body, updated_at AS "updatedAt"
+        FROM email_templates WHERE user_id = ? AND template_key IN (?, ?) ORDER BY template_key`)
+        .all(userId, ...userEditableTemplateKeys);
+};
+const normalizeInvoiceReminderSettings = ({ reminderEnabled = false, reminderDaysBeforeDue = 3, reminderRepeatEveryDays = 7 } = {}) => {
+    const daysBeforeDue = Number(reminderDaysBeforeDue);
+    const repeatEveryDays = Number(reminderRepeatEveryDays);
+    if (!Number.isInteger(daysBeforeDue) || daysBeforeDue < 0 || daysBeforeDue > 90 ||
+        !Number.isInteger(repeatEveryDays) || repeatEveryDays < 1 || repeatEveryDays > 365) {
+        throw new Error('Choose a reminder lead time from 0 to 90 days and a repeat interval from 1 to 365 days.');
+    }
+    return { enabled: Boolean(reminderEnabled), daysBeforeDue, repeatEveryDays };
+};
 const passwordPolicyError = async (password) => { const settings = await getSecuritySettings(); if (!settings?.configured_at)
     return null; if (password.length < settings.password_min_length)
     return `Password must be at least ${settings.password_min_length} characters.`; if (settings.require_uppercase && !/[A-Z]/.test(password))
@@ -193,7 +245,11 @@ async function ensureUserOrganizations() {
 // Bootstrap only the platform owner from environment configuration. Ordinary
 // users are always created through the signup flow.
 if (!await db.prepare('SELECT id FROM users LIMIT 1').get() && process.env.KOWOPE_OWNER_EMAIL && process.env.KOWOPE_OWNER_PASSWORD) {
-    await db.prepare('INSERT INTO users (id, email, password_hash, role, email_verified_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)').run(crypto.randomUUID(), process.env.KOWOPE_OWNER_EMAIL.trim().toLowerCase(), hashPassword(process.env.KOWOPE_OWNER_PASSWORD), 'owner');
+    const ownerId = crypto.randomUUID();
+    await db.transaction(async () => {
+        await db.prepare('INSERT INTO users (id, email, password_hash, role, email_verified_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)').run(ownerId, process.env.KOWOPE_OWNER_EMAIL.trim().toLowerCase(), hashPassword(process.env.KOWOPE_OWNER_PASSWORD), 'owner');
+        await ensureUserEmailTemplates(ownerId);
+    })();
 }
 function getProviders() {
     const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
@@ -253,8 +309,9 @@ const ownerSetupRequired = async () => {
 };
 const signupIsAllowed = async () => await ownerSetupRequired() || Boolean((await db.prepare('SELECT allow_user_signup FROM business_profile WHERE id = 1').get())?.allow_user_signup);
 app.get('/api/auth/status', async (_req, res) => { 
+    console.log('status request from the index', _req, res);
     const user = await sessionUser(_req);
-    //console.log(`status response from the index: ${user}`);
+    console.log(`status response from the index: ${user}`);
     res.json({
         authenticated: Boolean(user),
         allowSignup: await signupIsAllowed(),
@@ -326,6 +383,7 @@ app.post('/api/auth/signup', async (req, res) => {
         // not leave an unusable user row that blocks first-owner setup or retries.
         await db.transaction(async () => {
             await db.prepare('INSERT INTO users (id, email, password_hash, role, email_verified_at) VALUES (?, ?, ?, ?, ?)').run(createdUserId, email, hashPassword(password), firstOwner ? 'owner' : 'user', emailVerifiedAt);
+            await ensureUserEmailTemplates(createdUserId);
             if (firstOwner) {
                 await db.prepare('UPDATE business_profile SET user_id = ? WHERE id = 1 AND user_id IS NULL').run(createdUserId);
             }
@@ -561,32 +619,28 @@ app.put('/api/account/security', requireOwner, async (req, res) => {
     res.json({ backup: await db.prepare('SELECT * FROM backup_settings WHERE id = 1').get(), password: await getSecuritySettings() });
 });
 app.get('/api/email-templates', requireAuthenticated, async (req, res) => {
-    const platformTemplate = await platformEmailTemplate('invoice');
-    const personalTemplate = await userEmailTemplate(req.user.id, 'invoice');
-    res.json({
-        templateKey: 'invoice',
-        subject: personalTemplate?.subject || platformTemplate?.subject || '{{invoice_number}} from {{business_name}}',
-        body: personalTemplate?.body || platformTemplate?.body || 'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.',
-        customized: Boolean(personalTemplate),
-        availableTokens: templateTokens.invoice,
-    });
+    const templates = await ensureUserEmailTemplates(req.user.id);
+    res.json(templates.map(template => ({ ...template, customized: true,
+        availableTokens: templateTokens[template.templateKey] || [] })));
 });
 app.put('/api/email-templates/:templateKey', requireAuthenticated, async (req, res) => {
-    if (req.params.templateKey !== 'invoice')
-        return res.status(400).json({ error: 'Only invoice templates can be customized by a user.' });
+    const templateKey = String(req.params.templateKey || '');
+    if (!userEditableTemplateKeys.includes(templateKey))
+        return res.status(400).json({ error: 'Only invoice and payment-reminder templates can be customized by a user.' });
     const subject = String(req.body.subject || '').trim();
     const body = String(req.body.body || '').trim();
-    const validationError = validateEmailTemplate('invoice', subject, body);
+    const validationError = validateEmailTemplate(templateKey, subject, body);
     if (!subject || !body)
         return res.status(400).json({ error: 'Subject and body are required.' });
     if (validationError)
         return res.status(400).json({ error: validationError });
     await db.prepare(`INSERT INTO email_templates (id, user_id, template_key, subject, body, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-    ON CONFLICT(user_id, template_key) DO UPDATE SET subject = excluded.subject, body = excluded.body, updated_at = CURRENT_TIMESTAMP`).run(crypto.randomUUID(), req.user.id, 'invoice', subject, body);
-    res.json({ ok: true, ...await userEmailTemplate(req.user.id, 'invoice'), availableTokens: templateTokens.invoice });
+    ON CONFLICT(user_id, template_key) DO UPDATE SET subject = excluded.subject, body = excluded.body, updated_at = CURRENT_TIMESTAMP`).run(crypto.randomUUID(), req.user.id, templateKey, subject, body);
+    res.json({ ok: true, ...await userEmailTemplate(req.user.id, templateKey), availableTokens: templateTokens[templateKey] });
 });
 app.post('/api/email-templates/:templateKey/preview', requireAuthenticated, (req, res) => {
-    if (req.params.templateKey !== 'invoice')
+    const templateKey = String(req.params.templateKey || '');
+    if (!userEditableTemplateKeys.includes(templateKey))
         return res.status(400).json({ error: 'Unsupported template.' });
     const subject = String(req.body.subject || '');
     const body = String(req.body.body || '');
@@ -1149,7 +1203,8 @@ app.post('/api/invoices', async (req, res) => {
         description, amount, dueDate, currency = 'USD',
         paymentInstructions = '', lineItems = [], issueDate = null, invoiceNumber = '',
         isPast = false, businessProfileId = null, discountValue = 0, discountType = '%',
-        taxName = 'Tax', taxRate = 0,
+        taxName = 'Tax', taxRate = 0, reminderEnabled = false,
+        reminderDaysBeforeDue = 3, reminderRepeatEveryDays = 7,
     } = req.body;
 
     try {
@@ -1159,6 +1214,12 @@ app.post('/api/invoices', async (req, res) => {
         const invoiceSnapshot = calculateInvoiceSnapshot({
             lineItems: snapshotLineItems, discountValue, discountType, taxName, taxRate,
         });
+        const reminderSettings = normalizeInvoiceReminderSettings({
+            reminderEnabled, reminderDaysBeforeDue, reminderRepeatEveryDays,
+        });
+        if (reminderSettings.enabled && !dueDate) {
+            throw new Error('A due date is required when invoice payment reminders are enabled.');
+        }
         if (!description || !(invoiceSnapshot.amount > 0)) {
             throw new Error('A description and positive invoice amount are required.');
         }
@@ -1206,8 +1267,9 @@ app.post('/api/invoices', async (req, res) => {
                     description, amount, currency, payment_instructions,
                     due_date, issue_date, is_past, organization_id, user_id,
                     business_profile_id, subtotal_amount, discount_value,
-                    discount_type, discount_amount, tax_name, tax_rate, tax_amount
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    discount_type, discount_amount, tax_name, tax_rate, tax_amount,
+                    reminder_enabled, reminder_days_before_due, reminder_repeat_every_days
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [invoiceId, number, client.id, client.name, client.email,
                  encryptValue(description), invoiceSnapshot.amount, currency,
                  encryptValue(paymentInstructions), dueDate || null,
@@ -1215,7 +1277,9 @@ app.post('/api/invoices', async (req, res) => {
                  req.user.organization_id ?? null, req.user.id, profile.id,
                  invoiceSnapshot.subtotalAmount, invoiceSnapshot.discountValue,
                  invoiceSnapshot.discountType, invoiceSnapshot.discountAmount,
-                 invoiceSnapshot.taxName, invoiceSnapshot.taxRate, invoiceSnapshot.taxAmount],
+                 invoiceSnapshot.taxName, invoiceSnapshot.taxRate, invoiceSnapshot.taxAmount,
+                 reminderSettings.enabled ? 1 : 0, reminderSettings.daysBeforeDue,
+                 reminderSettings.repeatEveryDays],
             );
             for (const item of Array.isArray(lineItems) ? lineItems : []) {
                 if (item.description || Number(item.unitPrice) > 0) {
@@ -1241,7 +1305,7 @@ app.patch('/api/invoices/:id', async (req, res) => {
     const invoice = await db.prepare(`SELECT * FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`).get(...accessibleScopeParameters(req.user), req.params.id);
     if (!invoice)
         return res.status(404).json({ error: 'Invoice not found.' });
-    const { clientId, description, amount, dueDate, currency = 'USD', paymentInstructions = '', lineItems = [], discountValue, discountType, taxName, taxRate } = req.body;
+    const { clientId, description, amount, dueDate, currency = 'USD', paymentInstructions = '', lineItems = [], discountValue, discountType, taxName, taxRate, reminderEnabled, reminderDaysBeforeDue, reminderRepeatEveryDays } = req.body;
     const client = clientId ? await db.prepare(`SELECT * FROM clients WHERE id = ? AND ${accessibleScopeClause('', 'created_by_user_id')}`).get(clientId, ...accessibleScopeParameters(req.user)) : null;
     if (!client || !description)
         return res.status(400).json({ error: 'Select a client and add at least one priced line item.' });
@@ -1261,9 +1325,20 @@ app.patch('/api/invoices/:id', async (req, res) => {
     } catch (error) {
         return res.status(400).json({ error: error.message });
     }
-    const update = db.prepare('UPDATE invoices SET client_id = ?, client_name = ?, client_email = ?, description = ?, amount = ?, currency = ?, payment_instructions = ?, due_date = ?, subtotal_amount = ?, discount_value = ?, discount_type = ?, discount_amount = ?, tax_name = ?, tax_rate = ?, tax_amount = ? WHERE id = ?');
+    let reminderSettings;
+    try {
+        reminderSettings = normalizeInvoiceReminderSettings({
+            reminderEnabled: reminderEnabled ?? Boolean(invoice.reminder_enabled),
+            reminderDaysBeforeDue: reminderDaysBeforeDue ?? invoice.reminder_days_before_due,
+            reminderRepeatEveryDays: reminderRepeatEveryDays ?? invoice.reminder_repeat_every_days,
+        });
+        if (reminderSettings.enabled && !dueDate) throw new Error('A due date is required when invoice payment reminders are enabled.');
+    } catch (error) {
+        return res.status(400).json({ error: error.message });
+    }
+    const update = db.prepare('UPDATE invoices SET client_id = ?, client_name = ?, client_email = ?, description = ?, amount = ?, currency = ?, payment_instructions = ?, due_date = ?, subtotal_amount = ?, discount_value = ?, discount_type = ?, discount_amount = ?, tax_name = ?, tax_rate = ?, tax_amount = ?, reminder_enabled = ?, reminder_days_before_due = ?, reminder_repeat_every_days = ? WHERE id = ?');
     const replaceItems = db.transaction(async () => {
-        await update.run(client.id, encryptValue(client.name), encryptValue(client.email), encryptValue(description), invoiceSnapshot.amount, currency, encryptValue(paymentInstructions), dueDate || null, invoiceSnapshot.subtotalAmount, invoiceSnapshot.discountValue, invoiceSnapshot.discountType, invoiceSnapshot.discountAmount, invoiceSnapshot.taxName, invoiceSnapshot.taxRate, invoiceSnapshot.taxAmount, invoice.id);
+        await update.run(client.id, encryptValue(client.name), encryptValue(client.email), encryptValue(description), invoiceSnapshot.amount, currency, encryptValue(paymentInstructions), dueDate || null, invoiceSnapshot.subtotalAmount, invoiceSnapshot.discountValue, invoiceSnapshot.discountType, invoiceSnapshot.discountAmount, invoiceSnapshot.taxName, invoiceSnapshot.taxRate, invoiceSnapshot.taxAmount, reminderSettings.enabled ? 1 : 0, reminderSettings.daysBeforeDue, reminderSettings.repeatEveryDays, invoice.id);
         await db.prepare('DELETE FROM line_items WHERE invoice_id = ?').run(invoice.id);
         const insertLineItem = db.prepare('INSERT INTO line_items (invoice_id, description, quantity, unit_price) VALUES (?, ?, ?, ?)');
         for (const item of Array.isArray(lineItems) ? lineItems : []) {

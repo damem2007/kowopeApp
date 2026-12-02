@@ -48,6 +48,15 @@ export function settings() {
   const backupNowCard = <section className="card settings-card c4"><div className="settings-head"><div><h3>Data backup</h3><p className="settings-sub">Send an encrypted ZIP backup of this business to its business email now.</p></div><button className="btn s sm" onClick={event => {
         runManualBackup();
       }}>Back up now</button></div></section>;
+  const emailTemplateCard = <section className="card settings-card c4">
+    <div className="settings-head">
+      <div>
+        <h3>Email templates</h3>
+        <p className="settings-sub">{state.authUserRole === 'owner' ? 'Manage platform-wide email subjects and body copy.' : 'Customize the wording sent with your invoices.'}</p>
+      </div>
+      <button className="btn s sm" onClick={() => go('email-template')}>Manage</button>
+    </div>
+  </section>;
   const businessCards = state.businessProfiles.map((businessProfile, businessIndex) => {
     const nameParts = (businessProfile.n || 'Business').trim().split(/\s+/);
     const initials = nameParts.length > 1 ? `${nameParts[0][0]}${nameParts[nameParts.length - 1][0]}` : nameParts[0].slice(0, 2);
@@ -64,7 +73,7 @@ export function settings() {
       }}>Pick any saved business when you create an invoice.</p></section>;
   });
   const accountBand = state.authUserRole === 'owner' ? <><h2>Account & security</h2><span className="pill Active">Owner only</span></> : <h2>Account</h2>;
-  const ownerCards = state.authUserRole === 'owner' ? <>{policyCard}<div className="settings-stack">{userCard}{backupNowCard}</div>{backupCard}</> : backupNowCard;
+  const ownerCards = state.authUserRole === 'owner' ? <>{policyCard}<div className="settings-stack">{userCard}{emailTemplateCard}{backupNowCard}</div>{backupCard}</> : <>{emailTemplateCard}{backupNowCard}</>;
   return <div className="settings-page">{hdr('Settings', 'Your business details, invoice defaults and account controls.', <button className="btn" onClick={event => {
       state.businessLogoDraft = undefined;
       state.activeModal = 'biz';

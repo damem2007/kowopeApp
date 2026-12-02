@@ -816,6 +816,40 @@ const migrations = [
       `)
     },
   },
+  {
+    version: 40,
+    description: 'Add per-invoice payment reminder settings and delivery tracking',
+    apply(db) {
+      const columns = db.prepare('PRAGMA table_info(invoices)').all()
+      const addColumnIfMissing = (name, definition) => {
+        if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE invoices ADD COLUMN ${name} ${definition}`)
+      }
+      addColumnIfMissing('reminder_enabled', 'INTEGER NOT NULL DEFAULT 0 CHECK (reminder_enabled IN (0, 1))')
+      addColumnIfMissing('reminder_days_before_due', 'INTEGER NOT NULL DEFAULT 3 CHECK (reminder_days_before_due BETWEEN 0 AND 90)')
+      addColumnIfMissing('reminder_repeat_every_days', 'INTEGER NOT NULL DEFAULT 7 CHECK (reminder_repeat_every_days BETWEEN 1 AND 365)')
+      db.exec(`CREATE TABLE IF NOT EXISTS invoice_reminder_deliveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        sent_on TEXT NOT NULL,
+        sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(invoice_id, sent_on)
+      )`)
+      db.exec('CREATE INDEX IF NOT EXISTS idx_invoice_reminder_deliveries_invoice ON invoice_reminder_deliveries(invoice_id, sent_at DESC)')
+      const insertPlatformTemplate = db.prepare('INSERT OR IGNORE INTO platform_email_templates (id, template_key, subject, body) VALUES (?, ?, ?, ?)')
+      insertPlatformTemplate.run(crypto.randomUUID(), 'invoice_payment_reminder', 'Reminder: {{invoice_number}} from {{business_name}} is due {{due_date}}', 'Hi {{client}}, this is a reminder that invoice {{invoice_number}} for {{amount}} is due {{due_date}}.')
+      const users = db.prepare('SELECT id FROM users').all()
+      const platformTemplates = db.prepare(`SELECT template_key, subject, body FROM platform_email_templates
+        WHERE template_key IN (?, ?)`).all('invoice', 'invoice_payment_reminder')
+      const insertUserTemplate = db.prepare(`INSERT OR IGNORE INTO email_templates
+        (id, user_id, template_key, subject, body, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`)
+      for (const user of users) {
+        for (const template of platformTemplates) {
+          insertUserTemplate.run(crypto.randomUUID(), user.id, template.template_key, template.subject, template.body)
+        }
+      }
+    },
+  },
 
 ]
 

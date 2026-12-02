@@ -178,6 +178,25 @@ export function InvoiceEditor() {
           </div>
         </div>
       </section>
+      <section className="card invoice-reminder-card">
+        <div className="invoice-repeat-header">
+          <div><h2>Payment reminders</h2><span className="mut">Set a reminder schedule for this invoice only.</span></div>
+          <label className="invoice-repeat-switch"><input type="checkbox" checked={Boolean(invoice.reminderEnabled)} onChange={event => update({
+            reminderEnabled: event.target.checked
+          })} /><span aria-hidden="true" /></label>
+        </div>
+        {invoice.reminderEnabled ? <>
+          <div className="invoice-fields-grid invoice-reminder-fields">
+            <div><label className="fl">First reminder</label><input type="number" min="0" max="90" value={invoice.reminderDaysBeforeDue} onChange={event => update({
+              reminderDaysBeforeDue: Number(event.target.value)
+            })} /><span className="mut">Days before the due date</span></div>
+            <div><label className="fl">Repeat every</label><input type="number" min="1" max="365" value={invoice.reminderRepeatEveryDays} onChange={event => update({
+              reminderRepeatEveryDays: Number(event.target.value)
+            })} /><span className="mut">Days while payment remains due</span></div>
+          </div>
+          <p className="mut invoice-reminder-note">The payment-reminder email wording is managed in Settings → Email templates.</p>
+        </> : null}
+      </section>
       <section className="card invoice-repeat-card">
         <div className="invoice-repeat-header">
           <div><h2>Repeat this invoice</h2><span className="mut">Create it again on a schedule.</span></div>

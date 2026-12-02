@@ -78,6 +78,12 @@ export async function initializeDatabase(
       if (!invoiceFinancialSnapshot) {
         throw new Error('PostgreSQL invoice financial snapshot migration missing. Run scripts/apply-remote-invoice-financial-snapshot-pg.js.');
       }
+      const invoicePaymentReminders = await database.maybeOne(
+        'SELECT version FROM postgres_schema_migrations WHERE version = ?', [8]
+      );
+      if (!invoicePaymentReminders) {
+        throw new Error('PostgreSQL invoice payment reminders migration missing. Run scripts/apply-remote-invoice-payment-reminders-pg.js.');
+      }
       return database;
     } catch (error) {
       await database.close();

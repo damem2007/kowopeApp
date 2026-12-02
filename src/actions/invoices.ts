@@ -54,6 +54,9 @@ const autosavePayload = editor => {
       lineItems: lineItems.map(item => ({ description: item.description, quantity: item.quantity, unitPrice: item.unitPrice })),
       amount: totals.total,
       dueDate: editor.dueDate || null,
+      reminderEnabled: Boolean(editor.reminderEnabled),
+      reminderDaysBeforeDue: editor.reminderDaysBeforeDue,
+      reminderRepeatEveryDays: editor.reminderRepeatEveryDays,
       currency: editor.currency,
       paymentInstructions: editor.paymentInstructions,
       businessProfileId: businessProfile.id ?? null,
@@ -191,6 +194,9 @@ export const editDraft = async id => {
     editor.businessIndex = matchingBusiness >= 0 ? matchingBusiness : 0;
     editor.dueDate = invoice.due_date || ''
     editor.duePreset = 0
+    editor.reminderEnabled = Boolean(invoice.reminder_enabled)
+    editor.reminderDaysBeforeDue = Number(invoice.reminder_days_before_due) || 3
+    editor.reminderRepeatEveryDays = Number(invoice.reminder_repeat_every_days) || 7
     editor.currency = invoice.currency || state.defaultCurrency
     editor.paymentInstructions = invoice.payment_instructions || ''
     editor.discountValue = Number(invoice.discount_value) || 0
@@ -244,6 +250,9 @@ export const dup = async id => {
       description: sourceDetails.description,
       amount: Number(sourceDetails.amount),
       dueDate: sourceDetails.due_date || null,
+      reminderEnabled: Boolean(sourceDetails.reminder_enabled),
+      reminderDaysBeforeDue: Number(sourceDetails.reminder_days_before_due) || 3,
+      reminderRepeatEveryDays: Number(sourceDetails.reminder_repeat_every_days) || 7,
       currency: sourceDetails.currency || 'USD',
       paymentInstructions: sourceDetails.payment_instructions || '',
       businessProfileId: sourceDetails.business_profile_id || null,
@@ -341,7 +350,7 @@ export async function save(mode) {
   const totalAmount = totals.total
   const businessProfile = state.businessProfiles[editor.businessIndex] || {}
   const invoiceLogo = editor.logoDataUrl || (!editor.logoRemoved ? businessProfile.logoDataUrl || '' : '')
-  const payload = { clientId: state.clientIds?.[Number(editor.clientIndex)], description: editor.lineItems.filter(item => item.description || item.unitPrice > 0).map(item => item.description || 'Line item').join(', '), lineItems: editor.lineItems.filter(item => item.description || item.unitPrice > 0).map(item => ({ description: item.description, quantity: item.quantity, unitPrice: item.unitPrice })), amount: totalAmount, dueDate: editor.dueDate || null, currency: editor.currency, paymentInstructions: editor.paymentInstructions, businessProfileId: businessProfile.id ?? null, discountValue: editor.discountValue, discountType: editor.discountType, taxName: editor.taxName, taxRate: editor.tax }
+  const payload = { clientId: state.clientIds?.[Number(editor.clientIndex)], description: editor.lineItems.filter(item => item.description || item.unitPrice > 0).map(item => item.description || 'Line item').join(', '), lineItems: editor.lineItems.filter(item => item.description || item.unitPrice > 0).map(item => ({ description: item.description, quantity: item.quantity, unitPrice: item.unitPrice })), amount: totalAmount, dueDate: editor.dueDate || null, reminderEnabled: Boolean(editor.reminderEnabled), reminderDaysBeforeDue: editor.reminderDaysBeforeDue, reminderRepeatEveryDays: editor.reminderRepeatEveryDays, currency: editor.currency, paymentInstructions: editor.paymentInstructions, businessProfileId: businessProfile.id ?? null, discountValue: editor.discountValue, discountType: editor.discountType, taxName: editor.taxName, taxRate: editor.tax }
   const response = await fetch(editor.invoiceId ? `/api/invoices/${encodeURIComponent(editor.invoiceId)}` : '/api/invoices', { method: editor.invoiceId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
   const invoice = await response.json()
   if (!response.ok) { editor.err = [invoice.error || 'Unable to save invoice.']; return toast(editor.err[0]) }

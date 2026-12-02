@@ -7,6 +7,7 @@ import { payments } from './pages/payments.tsx'
 import { reports } from './pages/reports.tsx'
 import { integrations } from './pages/integrations.tsx'
 import { settings } from './pages/settings.tsx'
+import { emailTemplates } from './pages/emailTemplates.tsx'
 import { editor } from './pages/editor.tsx'
 import { prevP } from './pages/preview.tsx'
 import { service } from './pages/service.tsx'
@@ -34,6 +35,7 @@ const pageComponents = {
   users: platformUsers,
   organization,
   settings,
+  'email-template': emailTemplates,
   new: editor,
   preview: prevP,
   svc: service,
