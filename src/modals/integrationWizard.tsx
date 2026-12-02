@@ -79,14 +79,15 @@ function WizardBody() {
       <h2>Email template</h2>
       <p className="mut">Customize the subject and message used when sending invoices from this provider. You can return here anytime from Configure.</p>
       <label className="fl">Subject</label>
-      <input id="mail-subject" defaultValue={savedMailConfig.subject || '{{invoice_number}} from {{business_name}}'} placeholder="{{invoice_number}} from {{business_name}}" />
+      <input id="mail-subject" value={savedMailConfig.subject || ''} placeholder="Invoice email subject" onChange={event => { wizard.mailConfig = { ...wizard.mailConfig, subject: event.currentTarget.value } }} />
       <div className="token-list" aria-label="Insert subject or message field">
         {emailTokens.map(token => <button key={token} type="button" className="token" onMouseDown={event => { event.preventDefault() }} onClick={() => { insertEmailToken(String(token)) }}>{token}</button>)}
       </div>
       <label className="fl">From name</label>
-      <input id="mail-from-name" defaultValue={savedMailConfig.fromName || businessName} placeholder="Your business" />
+      <input id="mail-from-name" defaultValue={savedMailConfig.fromName || '{{business_name}}'} placeholder="{{business_name}}" />
+      <p className="mut">Use <code>{'{{business_name}}'}</code> to send each invoice using its selected business profile name.</p>
       <label className="fl">Message</label>
-      <textarea id="mail-message" style={{ minHeight: '110px' }} placeholder="Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}." defaultValue={savedMailConfig.message || 'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.'} />
+      <textarea id="mail-message" style={{ minHeight: '110px' }} placeholder="Invoice email message" value={savedMailConfig.message || ''} onChange={event => { wizard.mailConfig = { ...wizard.mailConfig, message: event.currentTarget.value } }} />
       <div className="tg">
         <input type="checkbox" id="mail-attach-pdf" defaultChecked={savedMailConfig.attachPdf !== 0} />
         <label htmlFor="mail-attach-pdf">Attach the invoice as a PDF</label>

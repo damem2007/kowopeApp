@@ -4,7 +4,36 @@ import { querySelector } from '../modules/selectors.ts'
 import { integrationSteps } from '../modules/integrationFlows.ts'
 import { render, toast } from '../ui/render.tsx'
 
-export function wiz(providerId: any, stepIndex: any = 0) { state.integrationWizard = { p: providerId, i: stepIndex || 0, busy: 0, err: "", ok: 0, mailConfig: state.integrations[providerId]?.config || {} }; render() }
+const mailProviders = new Set(['gmail', 'mailjet', 'outlook'])
+
+const refreshWizardInvoiceTemplate = async providerId => {
+  if (!mailProviders.has(providerId)) return
+  try {
+    const response = await fetch('/api/platform/email-templates')
+    const templates = await response.json()
+    if (!response.ok) throw new Error(templates.error || 'Unable to load the invoice email template.')
+    const invoiceTemplate = templates.find(template => template.templateKey === 'invoice' || template.template_key === 'invoice')
+    if (!invoiceTemplate) throw new Error('The platform invoice email template is not configured.')
+    if (state.integrationWizard?.p !== providerId) return
+    state.integrationWizard.mailConfig = {
+      ...(state.integrationWizard.mailConfig || {}),
+      subject: invoiceTemplate.subject,
+      message: invoiceTemplate.body,
+    }
+    render()
+  } catch (error) {
+    if (state.integrationWizard?.p === providerId) {
+      state.integrationWizard.err = error.message || 'Unable to load the invoice email template.'
+      render()
+    }
+  }
+}
+
+export function wiz(providerId: any, stepIndex: any = 0) {
+  state.integrationWizard = { p: providerId, i: stepIndex || 0, busy: 0, err: "", ok: 0, mailConfig: state.integrations[providerId]?.config || {} }
+  render()
+  void refreshWizardInvoiceTemplate(providerId)
+}
 export function manageIntegration(providerId) {
   const integration = state.integrations[providerId] || {}
   state.currentRoute = 'integrations'
@@ -13,6 +42,7 @@ export function manageIntegration(providerId) {
   state.invoiceEditor = null
   state.integrationWizard = { p: providerId, i: integration.on ? 1 : 0, busy: 0, err: "", ok: 0, mailConfig: integration.config || {} }
   render()
+  void refreshWizardInvoiceTemplate(providerId)
   scrollTo(0, 0)
 }
 export function insertEmailToken(token) {
@@ -42,18 +72,51 @@ export function wnext() {
   if (step === "connect" && wizard.p === 'mailjet') {
     const apiKey = querySelector("#mailjet-key")?.value.trim() || '', secretKey = querySelector("#mailjet-secret")?.value || '', senderEmail = querySelector("#mailjet-sender")?.value.trim() || '', senderName = querySelector("#mailjet-name")?.value.trim() || ''
     if (!apiKey || !secretKey || !senderEmail || !senderName) { wizard.err = 'Enter all Mailjet connection details.'; return render() }
-    wizard.mailConfig = { authType: 'mailjet', apiKey, secretKey, senderEmail, senderName }
+    wizard.mailConfig = { ...(wizard.mailConfig || {}), authType: 'mailjet', apiKey, secretKey, senderEmail, senderName }
   }
   if (step === "connect" && wizard.p === 'gmail') {
     const emailAddress = querySelector("#mail-account")?.value.trim() || '', smtpPassword = querySelector("#mail-password")?.value || ''
     if (!emailAddress || !smtpPassword) { wizard.err = 'Enter the email address and app password.'; return render() }
-    wizard.mailConfig = { emailAddress, smtpPassword, host: wizard.p === 'gmail' ? 'smtp.gmail.com' : 'smtp.office365.com', port: wizard.p === 'gmail' ? 465 : 587, secure: wizard.p === 'gmail' }
+    wizard.mailConfig = { ...(wizard.mailConfig || {}), emailAddress, smtpPassword, host: wizard.p === 'gmail' ? 'smtp.gmail.com' : 'smtp.office365.com', port: wizard.p === 'gmail' ? 465 : 587, secure: wizard.p === 'gmail' }
   }
   if (step === 'mail') {
-    wizard.mailConfig = { ...(wizard.mailConfig || {}), subject: querySelector("#mail-subject")?.value.trim() || '{{invoice_number}} from {{business_name}}', fromName: querySelector("#mail-from-name")?.value.trim() || '', message: querySelector("#mail-message")?.value || '', attachPdf: querySelector("#mail-attach-pdf")?.checked ? 1 : 0, bccCopy: querySelector("#mail-bcc-copy")?.checked ? 1 : 0, reminderEnabled: querySelector("#mail-reminders")?.checked ? 1 : 0 }
+    const subject = querySelector("#mail-subject")?.value.trim() || ''
+    const message = querySelector("#mail-message")?.value || ''
+    if (!subject || !message) { wizard.err = 'The platform invoice email template is not configured.'; return render() }
+    wizard.mailConfig = { ...(wizard.mailConfig || {}), subject, fromName: querySelector("#mail-from-name")?.value.trim() || '{{business_name}}', message, attachPdf: querySelector("#mail-attach-pdf")?.checked ? 1 : 0, bccCopy: querySelector("#mail-bcc-copy")?.checked ? 1 : 0, reminderEnabled: querySelector("#mail-reminders")?.checked ? 1 : 0 }
   }
   if (step === "keys") { const secretKey = (querySelector("#key") || {}).value || ""; if (!/^(sk|rk)_(test|live)_\w{6,}/.test(secretKey)) { wizard.err = "Enter a valid Stripe secret key, such as sk_test_… from your Stripe dashboard."; return render() } return runIntegrationStep(() => wizard.i++) }
   if (["connect", "test", "sync"].includes(step)) return runIntegrationStep(() => wizard.i++)
-  if (step === "done") { const accountLabel = wizard.p === "stripe" ? "Stripe account" : wizard.p === "qb" ? "QuickBooks account" : wizard.p === "gmail" ? "Gmail account" : wizard.p === "mailjet" ? "Mailjet account" : "Outlook account"; const savedConfig = wizard.mailConfig || {}; wizard.busy = 1; render(); fetch(`/api/integrations/${wizard.p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'connected', accountLabel, config: savedConfig }) }).then(async response => { const savedIntegration = await response.json(); if (!response.ok) throw new Error(savedIntegration.error || 'Unable to connect provider'); state.integrations[wizard.p] = { on: 1, acct: accountLabel, config: savedConfig }; const providerName = providers[wizard.p][0]; state.integrationWizard = null; toast(providerName + " is connected") }).catch(error => { if (state.integrationWizard) { state.integrationWizard.busy = 0; state.integrationWizard.err = error.message; render() } }); return }
+  if (step === "done") {
+    const accountLabel = wizard.p === "stripe" ? "Stripe account" : wizard.p === "qb" ? "QuickBooks account" : wizard.p === "gmail" ? "Gmail account" : wizard.p === "mailjet" ? "Mailjet account" : "Outlook account"
+    const savedConfig = wizard.mailConfig || {}
+    wizard.busy = 1
+    render()
+    void (async () => {
+      if (mailProviders.has(wizard.p)) {
+        const templateResponse = await fetch('/api/platform/email-templates/invoice', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subject: savedConfig.subject, body: savedConfig.message }),
+        })
+        const savedTemplate = await templateResponse.json()
+        if (!templateResponse.ok) throw new Error(savedTemplate.error || 'Unable to save the invoice email template.')
+      }
+      const response = await fetch(`/api/integrations/${wizard.p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'connected', accountLabel, config: savedConfig }) })
+      const savedIntegration = await response.json()
+      if (!response.ok) throw new Error(savedIntegration.error || 'Unable to connect provider')
+      state.integrations[wizard.p] = { on: 1, acct: accountLabel, config: savedConfig }
+      const providerName = providers[wizard.p][0]
+      state.integrationWizard = null
+      toast(providerName + " is connected")
+    })().catch(error => {
+      if (state.integrationWizard) {
+        state.integrationWizard.busy = 0
+        state.integrationWizard.err = error.message
+        render()
+      }
+    })
+    return
+  }
   wizard.i++; render()
 }

@@ -40,7 +40,8 @@ async function createZipBackup(db, databasePath, businessOnly = false) {
 async function sendWithMailjet(integration, recipientEmail, zipPath, businessName) {
   const config = JSON.parse(decryptValue(integration.config_json || '{}'))
   const authorization = Buffer.from(`${config.apiKey}:${config.secretKey}`).toString('base64')
-  const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: config.senderEmail, Name: config.fromName || businessName }, To: [{ Email: recipientEmail }], Subject: 'Kowope SQLite backup', TextPart: 'Attached is your scheduled Kowope SQLite backup.', Attachments: [{ ContentType: 'application/zip', Filename: path.basename(zipPath), Base64Content: (await fs.readFile(zipPath)).toString('base64') }] }] }) })
+  const fromName = String(config.fromName || config.senderName || businessName).replaceAll('{{business_name}}', businessName) || businessName
+  const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: config.senderEmail, Name: fromName }, To: [{ Email: recipientEmail }], Subject: 'Kowope SQLite backup', TextPart: 'Attached is your scheduled Kowope SQLite backup.', Attachments: [{ ContentType: 'application/zip', Filename: path.basename(zipPath), Base64Content: (await fs.readFile(zipPath)).toString('base64') }] }] }) })
   if (!response.ok) throw new Error(`Mailjet rejected the backup: ${await response.text()}`)
 }
 

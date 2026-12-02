@@ -84,6 +84,12 @@ export async function initializeDatabase(
       if (!invoicePaymentReminders) {
         throw new Error('PostgreSQL invoice payment reminders migration missing. Run scripts/apply-remote-invoice-payment-reminders-pg.js.');
       }
+      const platformEmailTemplateDefaults = await database.maybeOne(
+        'SELECT version FROM postgres_schema_migrations WHERE version = ?', [9]
+      );
+      if (!platformEmailTemplateDefaults) {
+        throw new Error('PostgreSQL platform email template defaults migration missing. Run scripts/apply-remote-platform-email-template-defaults-pg.js.');
+      }
       return database;
     } catch (error) {
       await database.close();

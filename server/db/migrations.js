@@ -850,6 +850,55 @@ const migrations = [
       }
     },
   },
+  {
+    version: 41,
+    description: 'Backfill complete platform email template defaults',
+    apply(db) {
+      const insertPlatformTemplate = db.prepare('INSERT OR IGNORE INTO platform_email_templates (id, template_key, subject, body) VALUES (?, ?, ?, ?)')
+      const templates = [
+        ['invoice', 'Invoice {{invoice_number}} from {{business_name}} – Due {{due_date}}', 'Hello {{client}},\n\nPlease find attached invoice {{invoice_number}} from {{business_name}} for {{amount}}, which is due on {{due_date}}.\n\nPlease let us know if you have any questions or require any additional information to process this payment.\n\nBest regards,\n{{business_name}}'],
+        ['invoice_payment_reminder', 'Payment Reminder: Invoice {{invoice_number}} from {{business_name}} – Due {{due_date}}', 'Hello {{client}},\n\nThis is a friendly reminder that invoice {{invoice_number}} from {{business_name}} for {{amount}} is due on {{due_date}}.\n\nFor your convenience, a copy of the invoice is attached. If payment has already been scheduled or submitted, please disregard this message. Otherwise, please let us know if you need any additional details to process it on time.\n\nBest regards,\n{{business_name}}'],
+        ['password_reset', 'Reset your Kowope password', 'Hello,\n\nWe received a request to reset the password for your Kowope account. Click the link below to choose a new password:\n\n{{reset_link}}\n\nIf you did not request a password reset, no action is needed and your password will remain unchanged.\n\nBest regards,\nThe Kowope Team'],
+        ['email_verification', 'Verify your Kowope email', 'Hello,\n\nWelcome to Kowope! Please verify your email address to activate your account by clicking the link below:\n\n{{verification_link}}\n\nIf you did not create a Kowope account, you can safely ignore this email.\n\nBest regards,\nThe Kowope Team'],
+      ]
+      for (const [templateKey, subject, body] of templates) {
+        insertPlatformTemplate.run(crypto.randomUUID(), templateKey, subject, body)
+      }
+      const updateDefaultTemplate = db.prepare(`UPDATE platform_email_templates
+        SET subject = ?, body = ? WHERE template_key = ? AND subject = ? AND body = ?`)
+      updateDefaultTemplate.run(
+        templates[0][1], templates[0][2], 'invoice',
+        '{{invoice_number}} from {{business_name}}',
+        'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.',
+      )
+      updateDefaultTemplate.run(
+        templates[1][1], templates[1][2], 'invoice_payment_reminder',
+        'Reminder: {{invoice_number}} from {{business_name}} is due {{due_date}}',
+        'Hi {{client}}, this is a reminder that invoice {{invoice_number}} for {{amount}} is due {{due_date}}.',
+      )
+      updateDefaultTemplate.run(
+        templates[2][1], templates[2][2], 'password_reset',
+        'Reset your Kowope password',
+        'Use this link to reset your password: {{reset_link}}',
+      )
+      updateDefaultTemplate.run(
+        templates[3][1], templates[3][2], 'email_verification',
+        'Verify your Kowope email',
+        'Verify your email using this link: {{verification_link}}',
+      )
+
+      const users = db.prepare('SELECT id FROM users').all()
+      const platformTemplates = db.prepare(`SELECT template_key, subject, body FROM platform_email_templates
+        WHERE template_key IN (?, ?)`).all('invoice', 'invoice_payment_reminder')
+      const insertUserTemplate = db.prepare(`INSERT OR IGNORE INTO email_templates
+        (id, user_id, template_key, subject, body, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`)
+      for (const user of users) {
+        for (const template of platformTemplates) {
+          insertUserTemplate.run(crypto.randomUUID(), user.id, template.template_key, template.subject, template.body)
+        }
+      }
+    },
+  },
 
 ]
 

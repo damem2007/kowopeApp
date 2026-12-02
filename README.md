@@ -149,3 +149,4 @@ historical unassigned rows.
 
 These are targeted checks and do not replace browser end-to-end tests or a
 staging smoke test of external email providers.
+node --env-file=.env --input-type=module -e "import { decryptValue } from './server/security/crypto.js'; console.log(decryptValue(process.argv[1]));" 'encryptedValue'

@@ -19,8 +19,11 @@ which receives `legacyBackupDatabase` only on the SQLite runtime.
    per-business invoice numbering. This refuses an existing application schema.
 3. For an **existing** Kowope PostgreSQL database already initialized to
    baseline v1, use the numbered scripts in order after a backup, including
-   `node scripts/apply-remote-invoice-discount-pg.js` for version 6 and
-   `node scripts/apply-remote-invoice-financial-snapshot-pg.js` for version 7.
+   `node scripts/apply-remote-invoice-discount-pg.js` for version 6,
+   `node scripts/apply-remote-invoice-financial-snapshot-pg.js` for version 7,
+   `node scripts/apply-remote-invoice-payment-reminders-pg.js` for version 8,
+   and `node scripts/apply-remote-platform-email-template-defaults-pg.js` for
+   version 9.
 4. Set `DATABASE_CLIENT=postgres`. No local PostgreSQL service is necessary.
 
 ## Existing SQLite

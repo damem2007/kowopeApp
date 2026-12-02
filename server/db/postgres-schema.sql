@@ -188,15 +188,15 @@ ON CONFLICT DO NOTHING;
 
 INSERT INTO platform_email_templates (id, template_key, subject, body)
 VALUES
-  (gen_random_uuid()::text, 'invoice', '{{invoice_number}} from {{business_name}}',
-     'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.'),
+  (gen_random_uuid()::text, 'invoice', 'Invoice {{invoice_number}} from {{business_name}} – Due {{due_date}}',
+     E'Hello {{client}},\n\nPlease find attached invoice {{invoice_number}} from {{business_name}} for {{amount}}, which is due on {{due_date}}.\n\nPlease let us know if you have any questions or require any additional information to process this payment.\n\nBest regards,\n{{business_name}}'),
   (gen_random_uuid()::text, 'invoice_payment_reminder',
-     'Reminder: {{invoice_number}} from {{business_name}} is due {{due_date}}',
-     'Hi {{client}}, this is a reminder that invoice {{invoice_number}} for {{amount}} is due {{due_date}}.'),
+     'Payment Reminder: Invoice {{invoice_number}} from {{business_name}} – Due {{due_date}}',
+     E'Hello {{client}},\n\nThis is a friendly reminder that invoice {{invoice_number}} from {{business_name}} for {{amount}} is due on {{due_date}}.\n\nFor your convenience, a copy of the invoice is attached. If payment has already been scheduled or submitted, please disregard this message. Otherwise, please let us know if you need any additional details to process it on time.\n\nBest regards,\n{{business_name}}'),
   (gen_random_uuid()::text, 'password_reset', 'Reset your Kowope password',
-     'Use this link to reset your password: {{reset_link}}'),
+     E'Hello,\n\nWe received a request to reset the password for your Kowope account. Click the link below to choose a new password:\n\n{{reset_link}}\n\nIf you did not request a password reset, no action is needed and your password will remain unchanged.\n\nBest regards,\nThe Kowope Team'),
   (gen_random_uuid()::text, 'email_verification', 'Verify your Kowope email',
-     'Verify your email using this link: {{verification_link}}')
+     E'Hello,\n\nWelcome to Kowope! Please verify your email address to activate your account by clicking the link below:\n\n{{verification_link}}\n\nIf you did not create a Kowope account, you can safely ignore this email.\n\nBest regards,\nThe Kowope Team')
 ON CONFLICT (template_key) DO NOTHING;
 
 CREATE INDEX IF NOT EXISTS idx_business_profile_user_id ON business_profile(user_id);

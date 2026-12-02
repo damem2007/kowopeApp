@@ -160,24 +160,6 @@ const templateTokens = {
     email_verification: ['{{verification_link}}'],
 };
 const userEditableTemplateKeys = ['invoice', 'invoice_payment_reminder'];
-const emailTemplateDefaults = {
-    invoice: {
-        subject: '{{invoice_number}} from {{business_name}}',
-        body: 'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.',
-    },
-    invoice_payment_reminder: {
-        subject: 'Reminder: {{invoice_number}} from {{business_name}} is due {{due_date}}',
-        body: 'Hi {{client}}, this is a reminder that invoice {{invoice_number}} for {{amount}} is due {{due_date}}.',
-    },
-    password_reset: {
-        subject: 'Reset your Kowope password',
-        body: 'Use this link to reset your password: {{reset_link}}',
-    },
-    email_verification: {
-        subject: 'Verify your Kowope email',
-        body: 'Verify your email using this link: {{verification_link}}',
-    },
-};
 const validateEmailTemplate = (templateKey, subject, body) => {
     const content = `${subject || ''}\n${body || ''}`;
     const missingTokens = (templateTokens[templateKey] || []).filter(token => !content.includes(token));
@@ -186,15 +168,7 @@ const validateEmailTemplate = (templateKey, subject, body) => {
 const renderEmailTemplate = (template, values) => String(template || '').replace(/\{\{([a-z_]+)\}\}/g, (_match, token) => values[token] ?? '');
 const platformEmailTemplate = async (templateKey) => await db.prepare('SELECT * FROM platform_email_templates WHERE template_key = ?').get(templateKey);
 const userEmailTemplate = async (userId, templateKey) => await db.prepare('SELECT * FROM email_templates WHERE user_id = ? AND template_key = ?').get(userId, templateKey);
-const ensurePlatformEmailTemplateDefaults = async () => {
-    const insertTemplate = db.prepare(`INSERT INTO platform_email_templates (id, template_key, subject, body)
-        VALUES (?, ?, ?, ?) ON CONFLICT(template_key) DO NOTHING`);
-    for (const [templateKey, template] of Object.entries(emailTemplateDefaults)) {
-        await insertTemplate.run(crypto.randomUUID(), templateKey, template.subject, template.body);
-    }
-};
 const ensureUserEmailTemplates = async (userId) => {
-    await ensurePlatformEmailTemplateDefaults();
     const platformTemplates = await db.prepare(`SELECT template_key, subject, body FROM platform_email_templates
         WHERE template_key IN (?, ?)`)
         .all(...userEditableTemplateKeys);
@@ -202,7 +176,9 @@ const ensureUserEmailTemplates = async (userId) => {
     const insertTemplate = db.prepare(`INSERT INTO email_templates (id, user_id, template_key, subject, body, updated_at)
         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(user_id, template_key) DO NOTHING`);
     for (const templateKey of userEditableTemplateKeys) {
-        const template = templatesByKey.get(templateKey) || emailTemplateDefaults[templateKey];
+        const template = templatesByKey.get(templateKey);
+        if (!template)
+            throw new Error(`Platform email template \"${templateKey}\" is not configured.`);
         await insertTemplate.run(crypto.randomUUID(), userId, templateKey, template.subject, template.body);
     }
     return await db.prepare(`SELECT template_key AS "templateKey", subject, body, updated_at AS "updatedAt"
@@ -337,8 +313,12 @@ function getPublicAppUrl(request) {
     return 'http://localhost:5173';
 }
 async function sendVerificationEmail(email, verificationUrl) {
-    const subject = 'Verify your Kowope account';
-    const message = `Verify your Kowope account by opening this link:\n\n${verificationUrl}\n\nThis link expires in 24 hours.`;
+    const template = await platformEmailTemplate('email_verification');
+    if (!template)
+        throw new Error('The platform email-verification template is not configured.');
+    const templateValues = { verification_link: verificationUrl };
+    const subject = renderEmailTemplate(template.subject, templateValues);
+    const message = renderEmailTemplate(template.body, templateValues);
     const connectedMailjet = await db.prepare("SELECT config_json FROM integrations WHERE provider = 'mailjet' AND status = 'connected' ORDER BY connected_at DESC LIMIT 1").get();
     const mailjetConfig = connectedMailjet ? JSON.parse(decryptValue(connectedMailjet.config_json || '{}')) : {};
     const mailjetKey = mailjetConfig.apiKey || process.env.MAILJET_API_KEY;
@@ -348,7 +328,7 @@ async function sendVerificationEmail(email, verificationUrl) {
         throw new Error('Verification email is not configured. Connect Mailjet or set INVOICE_FROM and SMTP credentials.');
     if (mailjetKey && mailjetSecret) {
         const authorization = Buffer.from(`${mailjetKey}:${mailjetSecret}`).toString('base64');
-        const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: senderEmail, Name: mailjetConfig.fromName || 'Kowope' }, To: [{ Email: email }], Subject: subject, TextPart: message }] }) });
+        const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: senderEmail, Name: mailjetConfig.fromName || mailjetConfig.senderName || senderEmail }, To: [{ Email: email }], Subject: subject, TextPart: message }] }) });
         if (!response.ok)
             throw new Error(`Mailjet rejected the verification email (${response.status}).`);
         return;
@@ -554,11 +534,15 @@ app.post('/api/auth/forgot-password', async (req, res) => {
         const integration = await db.prepare("SELECT * FROM integrations WHERE provider IN ('mailjet', 'outlook', 'gmail') AND status = 'connected' ORDER BY connected_at DESC LIMIT 1").get();
         const config = integration ? JSON.parse(decryptValue(integration.config_json || '{}')) : {};
         const business = await getBusinessProfile((await db.prepare('SELECT organization_id FROM organization_members WHERE user_id = ?').get(user.id))?.organization_id) || {};
-        const subject = 'Reset your Kowope password';
-        const message = `Use this link to reset your Kowope password:\n\n${resetUrl}\n\nThis link expires in ${securitySettings.reset_token_minutes} minutes. If you did not request this, you can ignore this email.`;
+        const template = await platformEmailTemplate('password_reset');
+        if (!template)
+            throw new Error('The platform password-reset template is not configured.');
+        const templateValues = { reset_link: resetUrl };
+        const subject = renderEmailTemplate(template.subject, templateValues);
+        const message = renderEmailTemplate(template.body, templateValues);
         if (integration?.provider === 'mailjet' && config.apiKey && config.secretKey) {
             const authorization = Buffer.from(`${config.apiKey}:${config.secretKey}`).toString('base64');
-            const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: config.senderEmail || business.email, Name: config.fromName || business.name || 'Kowope' }, To: [{ Email: user.email }], Subject: subject, TextPart: message }] }) });
+            const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: config.senderEmail || business.email, Name: renderEmailTemplate(config.fromName || config.senderName || '', { business_name: business.name || '' }) || business.name || config.senderEmail || business.email }, To: [{ Email: user.email }], Subject: subject, TextPart: message }] }) });
             if (!response.ok)
                 throw new Error('Mail provider rejected the reset email.');
         }
@@ -1573,12 +1557,25 @@ app.post("/api/invoices/:id/send", async (req, res) => {
     const businessName = businessProfile.name || process.env.BUSINESS_NAME || 'Your business';
     const userTemplate = await userEmailTemplate(req.user.id, 'invoice');
     const platformTemplate = await platformEmailTemplate('invoice');
+    const templateMessageSource = userTemplate?.body || platformTemplate?.body;
+    const templateSubjectSource = userTemplate?.subject || platformTemplate?.subject;
+    if (!templateMessageSource || !templateSubjectSource)
+        return res.status(500).json({ error: 'The invoice email template is not configured.' });
     const templateValues = { client: invoice.client_name || 'there', invoice_number: invoice.number, amount: `${invoice.currency || 'USD'} ${Number(invoice.amount || 0).toFixed(2)}`, due_date: invoice.due_date || 'the due date', business_name: businessName };
-    const templateMessage = renderEmailTemplate(userTemplate?.body || platformTemplate?.body || savedMailConfig.message || 'Hi {{client}}, invoice {{invoice_number}} for {{amount}} is due {{due_date}}.', templateValues);
-    const templateSubject = renderEmailTemplate(userTemplate?.subject || platformTemplate?.subject || savedMailConfig.subject || '{{invoice_number}} from {{business_name}}', templateValues);
+    const fromName = renderEmailTemplate(savedMailConfig.fromName || savedMailConfig.senderName || '{{business_name}}', templateValues) || businessName;
+    const templateMessage = renderEmailTemplate(templateMessageSource, templateValues);
+    const templateSubject = renderEmailTemplate(templateSubjectSource, templateValues);
     const smtpHost = savedMailConfig.host || process.env.SMTP_HOST;
     const smtpUser = savedMailConfig.emailAddress || process.env.SMTP_USER;
     const smtpPass = savedMailConfig.smtpPassword || process.env.SMTP_PASS;
+   /* console.log('Send invoice template check:', {
+  userTemplate: userTemplate?.body,
+  platformTemplate: platformTemplate?.body,
+  savedMailConfigSubject: savedMailConfig?.subject,
+  savedMailConfigMessage: savedMailConfig?.message,
+  savedMailConfigWhole: savedMailConfig,
+});
+return res.status(501).json({ error: 'Email sending is currently disabled for testing purposes.' });*/
     if (emailIntegration?.provider === 'outlook' && savedMailConfig.authType === 'oauth2') {
         try {
             const pdf = await createPdf(invoiceForDelivery);
@@ -1598,7 +1595,7 @@ app.post("/api/invoices/:id/send", async (req, res) => {
         try {
             const pdf = await createPdf(invoiceForDelivery);
             const authorization = Buffer.from(`${savedMailConfig.apiKey}:${savedMailConfig.secretKey}`).toString('base64');
-            const mailjetResponse = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: savedMailConfig.senderEmail, Name: savedMailConfig.fromName || savedMailConfig.senderName || businessName }, To: [{ Email: invoice.client_email, Name: invoice.client_name }], Subject: templateSubject, TextPart: templateMessage, Attachments: [{ ContentType: 'application/pdf', Filename: `${invoice.number}.pdf`, Base64Content: pdf.toString('base64') }] }] }) });
+            const mailjetResponse = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: savedMailConfig.senderEmail, Name: fromName }, To: [{ Email: invoice.client_email, Name: invoice.client_name }], Subject: templateSubject, TextPart: templateMessage, Attachments: [{ ContentType: 'application/pdf', Filename: `${invoice.number}.pdf`, Base64Content: pdf.toString('base64') }] }] }) });
             if (!mailjetResponse.ok) {
                 const mailjetError = await mailjetResponse.text();
                 return res.status(502).json({ error: `Mailjet rejected the message: ${mailjetError}` });
@@ -1625,7 +1622,7 @@ app.post("/api/invoices/:id/send", async (req, res) => {
         });
         const pdf = await createPdf(invoiceForDelivery);
         await transporter.sendMail({
-            from: process.env.INVOICE_FROM || smtpUser,
+            from: { name: fromName, address: process.env.INVOICE_FROM || smtpUser },
             to: invoice.client_email,
             subject: templateSubject,
             text: templateMessage,
