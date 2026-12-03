@@ -96,6 +96,7 @@ const mobileMenuMarkup = () => {
   const organization = menuItems.find(item => item.route === 'organization');
   const users = menuItems.find(item => item.route === 'users');
   const settings = menuItems.find(item => item.route === 'settings');
+  const reports = menuItems.find(item => item.route === 'reports');
   const businessName = state.businessProfiles?.[0]?.n?.trim();
   const displayName = businessName || state.authUserName || (state.authEmail ? state.authEmail.split('@')[0] : 'Your account');
   const displayEmail = state.authEmail || 'Account details';
@@ -106,7 +107,7 @@ const mobileMenuMarkup = () => {
       handleMobileMenuKeydown(event);
     }}><div className="mobile-drawer-handle" aria-hidden="true" /><div className="mobile-drawer-profile"><div className="drawer-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6" /></svg></div><div className="drawer-profile-text"><b>{displayName}</b><span>{displayEmail}</span></div><button className="icon-button" type="button" onClick={event => {
           closeMobileMenu();
-        }} aria-label="Close menu" data-drawer-focus>×</button></div><h3 className="drawer-section-label">Workspace</h3><div className="drawer-group">{organization ? drawerRow(organization) : ''}{users ? drawerRow(users) : ''}{settings ? drawerRow(settings) : ''}</div><h3 className="drawer-section-label">Preferences</h3><div className="drawer-group"><div className="drawer-appearance"><b>Appearance</b><div className="appearance-switch"><button type="button" onClick={event => {
+        }} aria-label="Close menu" data-drawer-focus>×</button></div><h3 className="drawer-section-label">Workspace</h3><div className="drawer-group">{reports ? drawerRow(reports) : ''}{organization ? drawerRow(organization) : ''}{users ? drawerRow(users) : ''}{settings ? drawerRow(settings) : ''}</div><h3 className="drawer-section-label">Preferences</h3><div className="drawer-group"><div className="drawer-appearance"><b>Appearance</b><div className="appearance-switch"><button type="button" onClick={event => {
               setTheme('light');
             }} className={theme === 'light' ? 'selected' : ''}>Light</button><button type="button" onClick={event => {
               setTheme('dark');

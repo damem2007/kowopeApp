@@ -62,6 +62,11 @@ export const exportReceivablesCsv = () => {
 const currencyAmount = (amount: number, currency: string) => formatMoney(amount, currency);
 const agingColumns = ['current', 'days1To30', 'days31To60', 'days61To90', 'daysOver90'] as const;
 const agingLabels: Record<(typeof agingColumns)[number], string> = { current: 'Current', days1To30: '1–30', days31To60: '31–60', days61To90: '61–90', daysOver90: '90+' };
+const voidedInvoicesByCurrency = (invoices: any[] = []) => invoices.reduce((groups: Record<string, any[]>, invoice: any) => {
+  const currency = invoice.currency || 'USD';
+  (groups[currency] ||= []).push(invoice);
+  return groups;
+}, {});
 
 export function reports() {
   const filters = reportFilters();
@@ -122,6 +127,22 @@ export function reports() {
       <div className="grid two report-detail-grid"><div className="card tbw"><h3>Accounts receivable aging</h3><table><thead><tr><th>Client</th>{agingColumns.map(column => <th className="r" key={column}>{agingLabels[column]}</th>)}<th className="r">Total</th></tr></thead><tbody>{summary.clients.length ? summary.clients.map((client: any) => <tr key={client.id}><td>{state.clientIds.includes(client.id) ? <button className="btn s sm" onClick={() => viewClient(client.id)}>{client.name}</button> : client.name}</td>{agingColumns.map(column => <td className="r" key={column}>{currencyAmount(client.aging[column], summary.currency)}</td>)}<td className="r"><b>{currencyAmount(client.outstanding, summary.currency)}</b></td></tr>) : <tr><td colSpan={7} className="mut">No open receivables.</td></tr>}</tbody></table></div>
       <div className="card tbw"><h3>Sales & collections</h3><table><thead><tr><th>Month</th><th className="r">Invoiced</th><th className="r">Collected</th></tr></thead><tbody>{summary.monthly.length ? summary.monthly.map((month: any) => <tr key={month.month}><td>{month.month}</td><td className="r">{currencyAmount(month.invoiced, summary.currency)}</td><td className="r">{currencyAmount(month.collected, summary.currency)}</td></tr>) : <tr><td colSpan={3} className="mut">No activity in this period.</td></tr>}</tbody></table></div></div>
     </section>)}
+    {report && <section className="card tbw report-section">
+      <h2>Voided invoices</h2>
+      <p className="mut">Voided invoices are retained for audit purposes and are excluded from receivables and future financial statements.</p>
+      {Object.entries(voidedInvoicesByCurrency(report.voidedInvoices)).length ? Object.entries(voidedInvoicesByCurrency(report.voidedInvoices)).map(([currency, voidedInvoices]: [string, any[]]) => <div key={currency} className="report-voided-currency">
+        <h3>{currency}</h3>
+        <table><thead><tr><th>Invoice</th><th>Voided on</th><th>Client</th><th>Business</th><th>Reason</th><th className="r">Amount</th></tr></thead>
+          <tbody>{voidedInvoices.map(invoice => <tr key={invoice.id}>
+            <td>{state.invoices.some((candidate: any) => candidate.id === invoice.id) ? <button className="btn s sm" onClick={() => openInvoice(String(invoice.id))}>{invoice.number}</button> : <b>{invoice.number}</b>}</td>
+            <td>{formatDate(invoice.voided_at)}</td>
+            <td>{state.clientIds.includes(invoice.client_id) ? <button className="btn s sm" onClick={() => viewClient(invoice.client_id)}>{invoice.client_name || '—'}</button> : invoice.client_name || '—'}</td>
+            <td>{invoice.business_name || '—'}</td><td>{invoice.void_reason || '—'}</td>
+            <td className="r">{currencyAmount(invoice.amount, currency)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>) : <p className="mut">No invoices were voided in this reporting period.</p>}
+    </section>}
     {report && 
     <div className="grid two report-detail-grid">
       <div className="card tbw">

@@ -70,7 +70,7 @@ export function App({ onDismissToast }: AppProps) {
   const wizard = appState.integrationWizard ? <IntegrationWizard /> : null
   const overlay = appState.activeModal ? <ActiveModal /> : null
   const notice = appState.toast && (
-    <div className={`toast ${appState.toast.error ? 'toast-error' : 'toast-success'}`} role="alert">
+    <div className={`toast ${appState.toast.error ? 'toast-error' : appState.toast.warning ? 'toast-warning' : 'toast-success'}`} role="alert">
       {appState.toast.m}
       {appState.toast.persistent && <button onClick={onDismissToast} aria-label="Dismiss">×</button>}
       {appState.toast.u && <button onClick={appState.toast.u}>Undo</button>}

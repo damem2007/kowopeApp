@@ -90,6 +90,30 @@ export async function initializeDatabase(
       if (!platformEmailTemplateDefaults) {
         throw new Error('PostgreSQL platform email template defaults migration missing. Run scripts/apply-remote-platform-email-template-defaults-pg.js.');
       }
+      const voidedInvoiceReplacements = await database.maybeOne(
+        'SELECT version FROM postgres_schema_migrations WHERE version = ?', [10]
+      );
+      if (!voidedInvoiceReplacements) {
+        throw new Error('PostgreSQL voided invoice replacement migration missing. Run scripts/apply-remote-voided-invoice-replacements-pg.js.');
+      }
+      const separateVoidEmailTemplates = await database.maybeOne(
+        'SELECT version FROM postgres_schema_migrations WHERE version = ?', [11]
+      );
+      if (!separateVoidEmailTemplates) {
+        throw new Error('PostgreSQL separate void email template migration missing. Run scripts/apply-remote-separate-void-email-templates-pg.js.');
+      }
+      const businessProfileLimits = await database.maybeOne(
+        'SELECT version FROM postgres_schema_migrations WHERE version = ?', [12]
+      );
+      if (!businessProfileLimits) {
+        throw new Error('PostgreSQL business profile limits migration missing. Run scripts/apply-remote-business-profile-limits-pg.js.');
+      }
+      const recurringSourceLinks = await database.maybeOne(
+        'SELECT version FROM postgres_schema_migrations WHERE version = ?', [13]
+      );
+      if (!recurringSourceLinks) {
+        throw new Error('PostgreSQL recurring source invoice links migration missing. Run scripts/apply-remote-recurring-source-links-pg.js.');
+      }
       return database;
     } catch (error) {
       await database.close();

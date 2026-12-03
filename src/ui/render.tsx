@@ -26,6 +26,7 @@ const historyStateForCurrentView = () => ({
 
 const resetTransientNavigationState = () => {
   state.searchQuery = '';
+  state.openEllipsisMenu = null;
   state.openMenuIndex = 0;
   state.invoiceEditor = null;
   state.mobileMenuOpen = false;
@@ -77,6 +78,7 @@ export const toast = (message: any, undo: any = undefined, options: any = {}) =>
     m: message,
     u: undo,
     error: Boolean(options.error),
+    warning: Boolean(options.warning),
     persistent: Boolean(options.persistent)
   };
   render();

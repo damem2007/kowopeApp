@@ -899,6 +899,101 @@ const migrations = [
       }
     },
   },
+  {
+    version: 42,
+    description: 'Preserve voided invoices and link corrected replacements',
+    apply(db) {
+      const columns = db.prepare('PRAGMA table_info(invoices)').all()
+      const addColumnIfMissing = (name, definition) => {
+        if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE invoices ADD COLUMN ${name} ${definition}`)
+      }
+      addColumnIfMissing('voided_at', 'TEXT')
+      addColumnIfMissing('voided_by_user_id', 'TEXT REFERENCES users(id)')
+      addColumnIfMissing('void_reason', "TEXT NOT NULL DEFAULT ''")
+      addColumnIfMissing('replaces_invoice_id', 'TEXT REFERENCES invoices(id)')
+      db.exec('CREATE INDEX IF NOT EXISTS idx_invoices_replaces_invoice_id ON invoices(replaces_invoice_id)')
+      db.prepare('INSERT OR IGNORE INTO platform_email_templates (id, template_key, subject, body) VALUES (?, ?, ?, ?)').run(
+        crypto.randomUUID(), 'invoice_voided',
+        'Correction: Invoice {{invoice_number}} replaces {{voided_invoice_number}}',
+        'Hello {{client}},\n\nPlease disregard invoice {{voided_invoice_number}}, which has been voided. {{void_reason}}\n\nAttached is corrected invoice {{invoice_number}} for {{amount}}, due on {{due_date}}.\n\nBest regards,\n{{business_name}}',
+      )
+      const users = db.prepare('SELECT id FROM users').all()
+      const template = db.prepare('SELECT template_key, subject, body FROM platform_email_templates WHERE template_key = ?').get('invoice_voided')
+      if (template) {
+        const insertUserTemplate = db.prepare(`INSERT OR IGNORE INTO email_templates
+          (id, user_id, template_key, subject, body, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`)
+        for (const user of users) insertUserTemplate.run(crypto.randomUUID(), user.id, template.template_key, template.subject, template.body)
+      }
+    },
+  },
+  {
+    version: 43,
+    description: 'Separate permanent void notices from corrected invoice replacements',
+    apply(db) {
+      const voidedSubject = 'Invoice {{invoice_number}} from {{business_name}} has been voided'
+      const voidedBody = 'Hello {{client}},\n\nPlease disregard invoice {{invoice_number}} from {{business_name}}. It has been voided and is no longer payable.\n\nReason: {{void_reason}}\n\nBest regards,\n{{business_name}}'
+      const replacementSubject = 'Corrected Invoice {{invoice_number}} from {{business_name}} (Replaces {{voided_invoice_number}})'
+      const replacementBody = 'Hello {{client}},\n\nPlease disregard invoice {{voided_invoice_number}}, which has been voided. {{void_reason}}\n\nPlease find attached the corrected invoice {{invoice_number}} from {{business_name}} for {{amount}}, due on {{due_date}}. Please let us know if you need any additional details to update your records.\n\nBest regards,\n{{business_name}}'
+      const priorCorrectionSubject = replacementSubject
+      const priorCorrectionBody = replacementBody
+      const legacyCorrectionSubject = 'Correction: Invoice {{invoice_number}} replaces {{voided_invoice_number}}'
+      const legacyCorrectionBody = 'Hello {{client}},\n\nPlease disregard invoice {{voided_invoice_number}}, which has been voided. {{void_reason}}\n\nAttached is corrected invoice {{invoice_number}} for {{amount}}, due on {{due_date}}.\n\nBest regards,\n{{business_name}}'
+      const insertPlatformTemplate = db.prepare('INSERT OR IGNORE INTO platform_email_templates (id, template_key, subject, body) VALUES (?, ?, ?, ?)')
+      insertPlatformTemplate.run(crypto.randomUUID(), 'invoice_replacement', replacementSubject, replacementBody)
+      db.prepare(`UPDATE platform_email_templates SET subject = ?, body = ?
+        WHERE template_key = ? AND subject = ? AND body = ?`)
+        .run(voidedSubject, voidedBody, 'invoice_voided', priorCorrectionSubject, priorCorrectionBody)
+      db.prepare(`UPDATE platform_email_templates SET subject = ?, body = ?
+        WHERE template_key = ? AND subject = ? AND body = ?`)
+        .run(voidedSubject, voidedBody, 'invoice_voided', legacyCorrectionSubject, legacyCorrectionBody)
+      const users = db.prepare('SELECT id FROM users').all()
+      const replacementTemplate = db.prepare('SELECT template_key, subject, body FROM platform_email_templates WHERE template_key = ?').get('invoice_replacement')
+      const insertUserTemplate = db.prepare(`INSERT OR IGNORE INTO email_templates
+        (id, user_id, template_key, subject, body, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`)
+      if (replacementTemplate) {
+        for (const user of users) insertUserTemplate.run(crypto.randomUUID(), user.id, replacementTemplate.template_key, replacementTemplate.subject, replacementTemplate.body)
+      }
+      db.prepare(`UPDATE email_templates SET subject = ?, body = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE template_key = ? AND subject = ? AND body = ?`)
+        .run(voidedSubject, voidedBody, 'invoice_voided', priorCorrectionSubject, priorCorrectionBody)
+      db.prepare(`UPDATE email_templates SET subject = ?, body = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE template_key = ? AND subject = ? AND body = ?`)
+        .run(voidedSubject, voidedBody, 'invoice_voided', legacyCorrectionSubject, legacyCorrectionBody)
+    },
+  },
+  {
+    version: 44,
+    description: 'Add platform and per-user business profile limits',
+    apply(db) {
+      const securityColumns = db.prepare('PRAGMA table_info(security_settings)').all()
+      if (!securityColumns.some(column => column.name === 'max_business_profiles_per_user')) {
+        db.exec('ALTER TABLE security_settings ADD COLUMN max_business_profiles_per_user INTEGER NOT NULL DEFAULT 3')
+      }
+      const userColumns = db.prepare('PRAGMA table_info(users)').all()
+      if (!userColumns.some(column => column.name === 'max_business_profiles_override')) {
+        db.exec('ALTER TABLE users ADD COLUMN max_business_profiles_override INTEGER')
+      }
+      db.exec("UPDATE security_settings SET max_business_profiles_per_user = 3 WHERE max_business_profiles_per_user IS NULL OR max_business_profiles_per_user < 1")
+    },
+  },
+  {
+    version: 45,
+    description: 'Backfill source invoice schedule links',
+    apply(db) {
+      db.exec(`UPDATE invoices
+        SET schedule_id = (
+          SELECT id FROM recurring_schedules
+          WHERE source_invoice_id = invoices.id
+          ORDER BY id DESC
+          LIMIT 1
+        )
+        WHERE schedule_id IS NULL
+          AND EXISTS (
+            SELECT 1 FROM recurring_schedules
+            WHERE source_invoice_id = invoices.id
+          )`)
+    },
+  },
 
 ]
 

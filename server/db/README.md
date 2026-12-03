@@ -23,7 +23,12 @@ which receives `legacyBackupDatabase` only on the SQLite runtime.
    `node scripts/apply-remote-invoice-financial-snapshot-pg.js` for version 7,
    `node scripts/apply-remote-invoice-payment-reminders-pg.js` for version 8,
    and `node scripts/apply-remote-platform-email-template-defaults-pg.js` for
-   version 9.
+   version 9, followed by
+   `node scripts/apply-remote-voided-invoice-replacements-pg.js` for version 10,
+   then `node scripts/apply-remote-separate-void-email-templates-pg.js` for
+   version 11, then `node scripts/apply-remote-business-profile-limits-pg.js`
+   for version 12, and finally
+   `node scripts/apply-remote-recurring-source-links-pg.js` for version 13.
 4. Set `DATABASE_CLIENT=postgres`. No local PostgreSQL service is necessary.
 
 ## Existing SQLite

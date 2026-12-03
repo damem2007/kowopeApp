@@ -21,6 +21,9 @@ const migrationFiles = [
   '../server/db/039-invoice-financial-snapshot.postgres.sql',
   '../server/db/040-invoice-payment-reminders.postgres.sql',
   '../server/db/041-platform-email-template-defaults.postgres.sql',
+  '../server/db/042-voided-invoice-replacements.postgres.sql',
+  '../server/db/043-separate-void-email-templates.postgres.sql',
+  '../server/db/044-business-profile-limits.postgres.sql',
 ].map(file => new URL(file, import.meta.url));
 
 let client;

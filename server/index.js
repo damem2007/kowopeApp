@@ -156,21 +156,25 @@ const ensureBackupSettings = async (recipientEmail = '') => {
 const templateTokens = {
     invoice: ['{{client}}', '{{business_name}}', '{{invoice_number}}', '{{amount}}', '{{due_date}}'],
     invoice_payment_reminder: ['{{client}}', '{{business_name}}', '{{invoice_number}}', '{{amount}}', '{{due_date}}'],
+    invoice_voided: ['{{client}}', '{{business_name}}', '{{invoice_number}}', '{{void_reason}}'],
+    invoice_replacement: ['{{client}}', '{{business_name}}', '{{invoice_number}}', '{{amount}}', '{{due_date}}', '{{voided_invoice_number}}', '{{void_reason}}'],
     password_reset: ['{{reset_link}}'],
     email_verification: ['{{verification_link}}'],
 };
-const userEditableTemplateKeys = ['invoice', 'invoice_payment_reminder'];
+const userEditableTemplateKeys = ['invoice', 'invoice_payment_reminder', 'invoice_voided', 'invoice_replacement'];
 const validateEmailTemplate = (templateKey, subject, body) => {
     const content = `${subject || ''}\n${body || ''}`;
     const missingTokens = (templateTokens[templateKey] || []).filter(token => !content.includes(token));
     return missingTokens.length ? `Template must include: ${missingTokens.join(', ')}` : null;
 };
-const renderEmailTemplate = (template, values) => String(template || '').replace(/\{\{([a-z_]+)\}\}/g, (_match, token) => values[token] ?? '');
+const renderEmailTemplate = (template, values) => String(template || '')
+    .replace(/\{\{([a-z_]+)\}\}/g, (_match, token) => values[token] ?? '')
+    .replace(/[ \t]+$/gm, '');
 const platformEmailTemplate = async (templateKey) => await db.prepare('SELECT * FROM platform_email_templates WHERE template_key = ?').get(templateKey);
 const userEmailTemplate = async (userId, templateKey) => await db.prepare('SELECT * FROM email_templates WHERE user_id = ? AND template_key = ?').get(userId, templateKey);
 const ensureUserEmailTemplates = async (userId) => {
     const platformTemplates = await db.prepare(`SELECT template_key, subject, body FROM platform_email_templates
-        WHERE template_key IN (?, ?)`)
+        WHERE template_key IN (?, ?, ?, ?)`)
         .all(...userEditableTemplateKeys);
     const templatesByKey = new Map(platformTemplates.map(template => [template.template_key, template]));
     const insertTemplate = db.prepare(`INSERT INTO email_templates (id, user_id, template_key, subject, body, updated_at)
@@ -182,7 +186,7 @@ const ensureUserEmailTemplates = async (userId) => {
         await insertTemplate.run(crypto.randomUUID(), userId, templateKey, template.subject, template.body);
     }
     return await db.prepare(`SELECT template_key AS "templateKey", subject, body, updated_at AS "updatedAt"
-        FROM email_templates WHERE user_id = ? AND template_key IN (?, ?) ORDER BY template_key`)
+        FROM email_templates WHERE user_id = ? AND template_key IN (?, ?, ?, ?) ORDER BY template_key`)
         .all(userId, ...userEditableTemplateKeys);
 };
 const normalizeInvoiceReminderSettings = ({ reminderEnabled = false, reminderDaysBeforeDue = 3, reminderRepeatEveryDays = 7 } = {}) => {
@@ -425,7 +429,7 @@ app.post('/api/auth/resend-verification', async (req, res) => {
     }
 });
 app.get('/api/platform/users', requireOwner, async (_req, res) => {
-    res.json(await db.prepare("SELECT id, email, role, email_verified_at, suspended_at FROM users WHERE role != 'owner' ORDER BY email").all());
+    res.json(await db.prepare("SELECT id, email, role, email_verified_at, suspended_at, max_business_profiles_override FROM users WHERE role != 'owner' ORDER BY email").all());
 });
 app.get('/api/organization', requireAuthenticated, async (req, res) => {
     if (!req.user.organization_id)
@@ -489,6 +493,24 @@ app.patch('/api/platform/users/:userId/suspension', requireOwner, async (req, re
     const suspended = Boolean(req.body.suspended);
     await db.prepare('UPDATE users SET suspended_at = ? WHERE id = ?').run(suspended ? new Date().toISOString() : null, user.id);
     res.json({ ok: true, suspended, message: suspended ? `${user.email} suspended.` : `${user.email} reactivated.` });
+});
+app.patch('/api/platform/users/:userId/business-profile-limit', requireOwner, async (req, res) => {
+    const user = await db.prepare("SELECT id, email, role FROM users WHERE id = ? AND role != 'owner'").get(req.params.userId);
+    if (!user)
+        return res.status(404).json({ error: 'User not found.' });
+    const requestedLimit = req.body.maxBusinessProfilesOverride;
+    const maxBusinessProfilesOverride = requestedLimit === null || requestedLimit === undefined || requestedLimit === ''
+        ? null
+        : Number(requestedLimit);
+    if (maxBusinessProfilesOverride !== null &&
+        (!Number.isSafeInteger(maxBusinessProfilesOverride) || maxBusinessProfilesOverride < 1 || maxBusinessProfilesOverride > 200)) {
+        return res.status(400).json({ error: 'Business profile limit must be between 1 and 200, or use the platform default.' });
+    }
+    await db.prepare('UPDATE users SET max_business_profiles_override = ? WHERE id = ?')
+        .run(maxBusinessProfilesOverride, user.id);
+    res.json({ ok: true, maxBusinessProfilesOverride, message: maxBusinessProfilesOverride === null
+        ? `${user.email} now uses the platform business profile limit.`
+        : `${user.email} can create up to ${maxBusinessProfilesOverride} business profiles.` });
 });
 app.post('/api/auth/verify-email', async (req, res) => {
     const tokenHash = hashToken(String(req.body.token || ''));
@@ -585,8 +607,30 @@ app.post('/api/auth/password', async (req, res) => {
     await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), userId);
     res.json({ ok: true });
 });
-app.get('/api/platform/user-management', requireOwner, async (_req, res) => { res.json({ allowSignup: Boolean((await db.prepare('SELECT allow_user_signup FROM business_profile WHERE id = 1').get())?.allow_user_signup) }); });
-app.put('/api/platform/user-management', requireOwner, async (req, res) => { await db.prepare('UPDATE business_profile SET allow_user_signup = ? WHERE id = 1').run(req.body.allowSignup ? 1 : 0); res.json({ allowSignup: Boolean(req.body.allowSignup) }); });
+app.get('/api/platform/user-management', requireOwner, async (_req, res) => {
+    const [platformProfile, securitySettings] = await Promise.all([
+        db.prepare('SELECT allow_user_signup FROM business_profile WHERE id = 1').get(),
+        getSecuritySettings(),
+    ]);
+    res.json({
+        allowSignup: Boolean(platformProfile?.allow_user_signup),
+        maxBusinessProfilesPerUser: Number(securitySettings?.max_business_profiles_per_user || 3),
+    });
+});
+app.put('/api/platform/user-management', requireOwner, async (req, res) => {
+    const currentSecuritySettings = await getSecuritySettings();
+    const maxBusinessProfilesPerUser = req.body.maxBusinessProfilesPerUser === undefined
+        ? Number(currentSecuritySettings?.max_business_profiles_per_user || 3)
+        : Number(req.body.maxBusinessProfilesPerUser);
+    if (!Number.isSafeInteger(maxBusinessProfilesPerUser) || maxBusinessProfilesPerUser < 1 || maxBusinessProfilesPerUser > 200) {
+        return res.status(400).json({ error: 'Business profile limit must be between 1 and 200.' });
+    }
+    await db.transaction(async () => {
+        await db.prepare('UPDATE business_profile SET allow_user_signup = ? WHERE id = 1').run(req.body.allowSignup ? 1 : 0);
+        await db.prepare('UPDATE security_settings SET max_business_profiles_per_user = ? WHERE id = 1').run(maxBusinessProfilesPerUser);
+    })();
+    res.json({ allowSignup: Boolean(req.body.allowSignup), maxBusinessProfilesPerUser });
+});
 app.get('/api/account/security', requireOwner, async (req, res) => res.json({ backup: await ensureBackupSettings(req.user.email), password: await getSecuritySettings() }));
 app.put('/api/account/security', requireOwner, async (req, res) => {
     const backup = req.body.backup || {}, password = req.body.password || {};
@@ -610,7 +654,7 @@ app.get('/api/email-templates', requireAuthenticated, async (req, res) => {
 app.put('/api/email-templates/:templateKey', requireAuthenticated, async (req, res) => {
     const templateKey = String(req.params.templateKey || '');
     if (!userEditableTemplateKeys.includes(templateKey))
-        return res.status(400).json({ error: 'Only invoice and payment-reminder templates can be customized by a user.' });
+        return res.status(400).json({ error: 'Only invoice, invoice-correction, and payment-reminder templates can be customized by a user.' });
     const subject = String(req.body.subject || '').trim();
     const body = String(req.body.body || '').trim();
     const validationError = validateEmailTemplate(templateKey, subject, body);
@@ -628,7 +672,7 @@ app.post('/api/email-templates/:templateKey/preview', requireAuthenticated, (req
         return res.status(400).json({ error: 'Unsupported template.' });
     const subject = String(req.body.subject || '');
     const body = String(req.body.body || '');
-    const values = { client: 'Example client', business_name: 'Your business', invoice_number: 'INV-2026-0001', amount: 'USD 250.00', due_date: 'Dec 15, 2026' };
+    const values = { client: 'Example client', business_name: 'Your business', invoice_number: 'INV-2026-0002', amount: 'USD 250.00', due_date: 'Dec 15, 2026', voided_invoice_number: 'INV-2026-0001', void_reason: 'The original description was incorrect.' };
     res.json({ subject: renderEmailTemplate(subject, values), body: renderEmailTemplate(body, values) });
 });
 app.get('/api/platform/email-templates', requireOwner, async (_req, res) => res.json((await db.prepare('SELECT template_key AS "templateKey", subject, body, updated_at AS "updatedAt" FROM platform_email_templates ORDER BY template_key').all()).map(template => ({ ...template, availableTokens: templateTokens[template.templateKey] || [] }))));
@@ -648,7 +692,7 @@ app.put('/api/platform/email-templates/:templateKey', requireOwner, async (req, 
 });
 app.post('/api/platform/email-templates/:templateKey/preview', requireOwner, async (req, res) => {
     const templateKey = String(req.params.templateKey || '');
-    const values = { client: 'Example client', business_name: 'Your business', invoice_number: 'INV-2026-0001', amount: 'USD 250.00', due_date: 'Dec 15, 2026', reset_link: 'https://kowope.example/reset?token=example', verification_link: 'https://kowope.example/verify?token=example' };
+    const values = { client: 'Example client', business_name: 'Your business', invoice_number: 'INV-2026-0002', amount: 'USD 250.00', due_date: 'Dec 15, 2026', voided_invoice_number: 'INV-2026-0001', void_reason: 'The original description was incorrect.', reset_link: 'https://kowope.example/reset?token=example', verification_link: 'https://kowope.example/verify?token=example' };
     const template = { subject: String(req.body.subject ?? (await platformEmailTemplate(templateKey))?.subject ?? ''), body: String(req.body.body ?? (await platformEmailTemplate(templateKey))?.body ?? '') };
     if (!templateTokens[templateKey])
         return res.status(400).json({ error: 'Unsupported platform template.' });
@@ -792,8 +836,9 @@ app.post('/api/recurring', async (req, res) => {
             if (!client) throw new Error('Client not found.');
             if (sourceInvoiceId != null) {
                 const sourceInvoice = await db.maybeOne(
-                    'SELECT id FROM invoices WHERE id = ? AND business_profile_id = ?',
-                    [sourceInvoiceId, profile.id],
+                    `SELECT id FROM invoices
+                      WHERE id = ? AND business_profile_id = ? AND ${accessibleScopeClause()}`,
+                    [sourceInvoiceId, profile.id, ...accessibleScopeParameters(req.user)],
                 );
                 if (!sourceInvoice) {
                     throw new Error('The source invoice must belong to the selected business.');
@@ -817,14 +862,19 @@ app.post('/api/recurring', async (req, res) => {
             const historicalIds = Array.isArray(historicalInvoiceIds)
                 ? historicalInvoiceIds.filter(invoiceId => typeof invoiceId === 'string' && invoiceId)
                 : [];
-            if (historicalIds.length) {
-                const placeholders = historicalIds.map(() => '?').join(', ');
+            const linkedInvoiceIds = [...new Set([
+                ...historicalIds,
+                ...(typeof sourceInvoiceId === 'string' && sourceInvoiceId ? [sourceInvoiceId] : []),
+            ])];
+            if (linkedInvoiceIds.length) {
+                const placeholders = linkedInvoiceIds.map(() => '?').join(', ');
                 await db.execute(
                     `UPDATE invoices SET schedule_id = ?
                      WHERE id IN (${placeholders})
                        AND client_id = ?
+                       AND business_profile_id = ?
                        AND (organization_id = ? OR (organization_id IS NULL AND user_id = ?))`,
-                    [result.lastInsertRowid, ...historicalIds, clientId,
+                    [result.lastInsertRowid, ...linkedInvoiceIds, clientId, profile.id,
                      req.user.organization_id, req.user.id],
                 );
             }
@@ -862,7 +912,7 @@ app.delete('/api/recurring/:id', async (req, res) => {
     const issuedInvoiceCount = await db.prepare(`SELECT COUNT(*) AS count
         FROM invoices
         WHERE (schedule_id = ? OR id = ?)
-          AND (status <> 'Draft' OR is_past = 1 OR paid_at IS NOT NULL)`)
+          AND (status NOT IN ('Draft', 'Voided') OR is_past = 1 OR paid_at IS NOT NULL)`)
         .get(schedule.id, schedule.source_invoice_id || null);
     if (Number(issuedInvoiceCount?.count || 0) > 0) {
         await db.prepare("UPDATE recurring_schedules SET status = 'cancelled' WHERE id = ?").run(schedule.id);
@@ -870,7 +920,12 @@ app.delete('/api/recurring/:id', async (req, res) => {
         return res.json({ action: 'cancelled', schedule: cancelledSchedule });
     }
 
-    await db.prepare('DELETE FROM recurring_schedules WHERE id = ?').run(schedule.id);
+    await db.transaction(async () => {
+        // The source draft links back to the schedule. Clear that optional
+        // link before deleting a schedule with no client-facing history.
+        await db.prepare('UPDATE invoices SET schedule_id = NULL WHERE schedule_id = ?').run(schedule.id);
+        await db.prepare('DELETE FROM recurring_schedules WHERE id = ?').run(schedule.id);
+    })();
     return res.json({ action: 'deleted', id: schedule.id });
 });
 app.post('/api/recurring/run', async (_req, res) => {
@@ -1017,6 +1072,20 @@ app.put("/api/business-profile", async (req, res) => {
             await db.prepare(`UPDATE business_profile SET name = ?, address = ?, email = ?, phone = ?, payment_instructions = ?, invoice_prefix = ?, invoice_number_padding = ?, invoice_number_format = ?, preferred_email_provider = ?, default_currency = ?${logoUpdate} WHERE id = ? AND ${scopeColumn} = ?`).run(...updateValues);
         }
         else {
+            if (req.user.role !== 'owner') {
+                const [user, securitySettings] = await Promise.all([
+                    db.prepare('SELECT max_business_profiles_override FROM users WHERE id = ?').get(req.user.id),
+                    getSecuritySettings(),
+                ]);
+                const maximumProfiles = Number(user?.max_business_profiles_override || securitySettings?.max_business_profiles_per_user || 3);
+                const currentProfileCount = Number((await db.prepare(req.user.organization_id
+                    ? 'SELECT COUNT(*) AS count FROM business_profile WHERE organization_id = ? OR (organization_id IS NULL AND user_id = ?)'
+                    : 'SELECT COUNT(*) AS count FROM business_profile WHERE organization_id IS NULL AND user_id = ?')
+                    .get(...(req.user.organization_id ? [req.user.organization_id, req.user.id] : [req.user.id])))?.count || 0);
+                if (currentProfileCount >= maximumProfiles) {
+                    return res.status(403).json({ error: `Your account can have up to ${maximumProfiles} business profiles. Contact the platform owner to change this limit.` });
+                }
+            }
             const result = await db.prepare(`INSERT INTO business_profile (organization_id, user_id, name, address, email, phone, payment_instructions, invoice_prefix, invoice_number_padding, invoice_number_format, preferred_email_provider, default_currency, logo_data_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(req.user.organization_id || null, req.user.organization_id ? null : req.user.id, ...values, logoWasProvided ? logoValue : null);
             savedProfileId = result.lastInsertRowid;
         }
@@ -1110,7 +1179,7 @@ app.get('/api/reports/receivables', async (req, res) => {
     const clientId = String(req.query.clientId || '');
     const invoiceScope = platformScope ? '1 = 1' : accessibleScopeClause('i');
     const invoiceScopeParameters = platformScope ? [] : accessibleScopeParameters(req.user);
-    const invoiceFilters = ['COALESCE(DATE(i.issue_date), DATE(i.created_at)) <= DATE(?)', "(i.status <> 'Draft' OR COALESCE(i.is_past, 0) = 1)"];
+    const invoiceFilters = ['COALESCE(DATE(i.issue_date), DATE(i.created_at)) <= DATE(?)', "(i.status NOT IN ('Draft', 'Voided') OR COALESCE(i.is_past, 0) = 1)"];
     const invoiceParameters = [...invoiceScopeParameters, asOfDate];
     if (businessProfileId) { invoiceFilters.push('i.business_profile_id = ?'); invoiceParameters.push(businessProfileId); }
     if (clientId) { invoiceFilters.push('i.client_id = ?'); invoiceParameters.push(clientId); }
@@ -1141,6 +1210,25 @@ app.get('/api/reports/receivables', async (req, res) => {
         WHERE ${paymentScope} AND ${paymentFilters.join(' AND ')}
         ORDER BY p.date DESC, p.id DESC
     `).all(...paymentParameters);
+    const voidedInvoiceFilters = [
+        "i.status = 'Voided'",
+        'i.voided_at IS NOT NULL',
+        'DATE(i.voided_at) >= DATE(?)',
+        'DATE(i.voided_at) <= DATE(?)',
+    ];
+    const voidedInvoiceParameters = [...invoiceScopeParameters, fromDate, toDate];
+    if (businessProfileId) { voidedInvoiceFilters.push('i.business_profile_id = ?'); voidedInvoiceParameters.push(businessProfileId); }
+    if (clientId) { voidedInvoiceFilters.push('i.client_id = ?'); voidedInvoiceParameters.push(clientId); }
+    const voidedInvoices = await db.prepare(`
+        SELECT i.id, i.number, i.client_id, i.amount, i.currency, i.due_date, i.voided_at,
+               i.void_reason, i.replaces_invoice_id, i.business_profile_id,
+               c.name AS client_name, b.name AS business_name
+        FROM invoices i
+        LEFT JOIN clients c ON c.id = i.client_id
+        LEFT JOIN business_profile b ON b.id = i.business_profile_id
+        WHERE ${invoiceScope} AND ${voidedInvoiceFilters.join(' AND ')}
+        ORDER BY i.voided_at DESC, i.created_at DESC
+    `).all(...voidedInvoiceParameters);
     const profiles = platformScope
         ? await db.prepare('SELECT id, name FROM business_profile ORDER BY id').all()
         : await getScopedBusinessProfiles(req.user);
@@ -1165,6 +1253,11 @@ app.get('/api/reports/receivables', async (req, res) => {
     res.json({
         generatedAt: new Date().toISOString(), scope: platformScope ? 'platform' : 'account', filters: { asOfDate, fromDate, toDate, businessProfileId, clientId },
         ...report,
+        voidedInvoices: voidedInvoices.map(invoice => ({
+            ...invoice,
+            client_name: decryptValue(invoice.client_name || ''),
+            business_name: decryptValue(invoice.business_name || ''),
+        })),
         recurring: recurring.map(schedule => ({ ...schedule, description: decryptValue(schedule.description || ''), client_name: decryptValue(schedule.client_name || '') })),
         filterOptions: { profiles: profiles.map(profile => ({ id: profile.id, name: decryptValue(profile.name || '') || 'Unnamed business' })), clients: clients.map(client => ({ id: client.id, name: decryptValue(client.name || '') || 'Unnamed client' })) },
         platform,
@@ -1289,6 +1382,8 @@ app.patch('/api/invoices/:id', async (req, res) => {
     const invoice = await db.prepare(`SELECT * FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`).get(...accessibleScopeParameters(req.user), req.params.id);
     if (!invoice)
         return res.status(404).json({ error: 'Invoice not found.' });
+    if (invoice.status !== 'Draft')
+        return res.status(400).json({ error: 'Only draft invoices can be edited.' });
     const { clientId, description, amount, dueDate, currency = 'USD', paymentInstructions = '', lineItems = [], discountValue, discountType, taxName, taxRate, reminderEnabled, reminderDaysBeforeDue, reminderRepeatEveryDays } = req.body;
     const client = clientId ? await db.prepare(`SELECT * FROM clients WHERE id = ? AND ${accessibleScopeClause('', 'created_by_user_id')}`).get(clientId, ...accessibleScopeParameters(req.user)) : null;
     if (!client || !description)
@@ -1340,15 +1435,145 @@ app.patch('/api/invoices/:id/status', async (req, res) => {
     const invoice = await db.prepare(`SELECT * FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`).get(...accessibleScopeParameters(req.user), req.params.id);
     if (!invoice)
         return res.status(404).json({ error: 'Invoice not found.' });
+    if (invoice.status === 'Voided')
+        return res.status(400).json({ error: 'A voided invoice cannot have its status changed.' });
     await db.prepare('UPDATE invoices SET status = ?, sent_at = CASE WHEN ? = \'Sent\' THEN CURRENT_TIMESTAMP ELSE sent_at END WHERE id = ?').run(status, status, invoice.id);
     res.json(decryptInvoice(await db.prepare(`SELECT * FROM invoices WHERE id = ? AND ${accessibleScopeClause()}`).get(invoice.id, ...accessibleScopeParameters(req.user))));
 });
 app.delete('/api/invoices/:id', async (req, res) => {
-    const invoice = await db.prepare(`SELECT id FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`).get(...accessibleScopeParameters(req.user), req.params.id);
+    const invoice = await db.prepare(`SELECT id, status FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`).get(...accessibleScopeParameters(req.user), req.params.id);
     if (!invoice)
         return res.status(404).json({ error: 'Invoice not found.' });
-    await db.prepare(`DELETE FROM invoices WHERE id = ? AND ${accessibleScopeClause()}`).run(invoice.id, ...accessibleScopeParameters(req.user));
-    res.status(204).end();
+    if (invoice.status !== 'Draft')
+        return res.status(400).json({ error: 'Sent invoices cannot be deleted. Use Void & replace to preserve the audit trail.' });
+    const scheduleResult = await db.transaction(async () => {
+        const schedules = await db.prepare(`SELECT id FROM recurring_schedules
+            WHERE source_invoice_id = ?
+              AND (organization_id = ? OR (organization_id IS NULL AND user_id = ?))`)
+            .all(invoice.id, req.user.organization_id, req.user.id);
+        const deletedScheduleIds = [];
+        const detachedScheduleIds = [];
+
+        for (const schedule of schedules) {
+            const issuedInvoiceCount = await db.prepare(`SELECT COUNT(*) AS count
+                FROM invoices
+                WHERE schedule_id = ?
+                  AND (status NOT IN ('Draft', 'Voided') OR is_past = 1 OR paid_at IS NOT NULL)`)
+                .get(schedule.id);
+
+            if (Number(issuedInvoiceCount?.count || 0) > 0) {
+                // Client-facing history must retain the schedule. The source
+                // draft is optional, so detach it before deleting the draft.
+                await db.prepare('UPDATE recurring_schedules SET source_invoice_id = NULL WHERE id = ?').run(schedule.id);
+                detachedScheduleIds.push(schedule.id);
+            } else {
+                // No issued or paid history exists, so discard the dependent
+                // schedule (and cascading price history) with the draft.
+                await db.prepare('UPDATE invoices SET schedule_id = NULL WHERE schedule_id = ?').run(schedule.id);
+                await db.prepare('DELETE FROM recurring_schedules WHERE id = ?').run(schedule.id);
+                deletedScheduleIds.push(schedule.id);
+            }
+        }
+
+        await db.prepare(`DELETE FROM invoices WHERE id = ? AND ${accessibleScopeClause()}`)
+            .run(invoice.id, ...accessibleScopeParameters(req.user));
+        return { deletedScheduleIds, detachedScheduleIds };
+    })();
+    res.status(200).json(scheduleResult);
+});
+app.post('/api/invoices/:id/void-and-replace', async (req, res) => {
+    const voidReason = String(req.body?.reason || '').trim();
+    if (!voidReason)
+        return res.status(400).json({ error: 'Enter a reason for voiding this invoice.' });
+    if (voidReason.length > 1000)
+        return res.status(400).json({ error: 'The void reason must be 1,000 characters or fewer.' });
+    try {
+        const result = await db.transaction(async () => {
+            const original = await db.prepare(`SELECT * FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`)
+                .get(...accessibleScopeParameters(req.user), req.params.id);
+            if (!original) {
+                const error = new Error('Invoice not found.');
+                error.status = 404;
+                throw error;
+            }
+            if (!['Sent', 'Overdue'].includes(original.status))
+                throw new Error('Only sent, unpaid invoices can be voided and replaced.');
+            const paymentTotal = await db.prepare('SELECT COALESCE(SUM(amount), 0) AS amount FROM payments WHERE invoice_id = ?')
+                .get(original.id);
+            if (Number(paymentTotal?.amount || 0) > 0)
+                throw new Error('A paid or partially paid invoice must be corrected with a credit note.');
+            const profile = await resolveInvoiceBusiness(db, {
+                businessProfileId: original.business_profile_id,
+                organizationId: req.user.organization_id,
+                userId: req.user.id,
+            });
+            const replacementId = crypto.randomUUID();
+            const replacementNumber = await nextInvoiceNumber(db, profile, normalizeInvoiceDate(new Date()));
+            await db.execute(
+                `INSERT INTO invoices (
+                    id, number, client_id, client_name, client_email, description, amount, currency,
+                    payment_instructions, due_date, issue_date, is_past, organization_id, user_id,
+                    business_profile_id, subtotal_amount, discount_value, discount_type, discount_amount,
+                    tax_name, tax_rate, tax_amount, reminder_enabled, reminder_days_before_due,
+                    reminder_repeat_every_days, replaces_invoice_id
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [replacementId, replacementNumber, original.client_id, original.client_name, original.client_email,
+                 original.description, original.amount, original.currency, original.payment_instructions,
+                 original.due_date, original.organization_id ?? null, original.user_id, profile.id,
+                 original.subtotal_amount, original.discount_value, original.discount_type, original.discount_amount,
+                 original.tax_name, original.tax_rate, original.tax_amount, original.reminder_enabled,
+                 original.reminder_days_before_due, original.reminder_repeat_every_days, original.id],
+            );
+            const lineItems = await db.prepare('SELECT description, quantity, unit_price FROM line_items WHERE invoice_id = ? ORDER BY id').all(original.id);
+            for (const lineItem of lineItems) {
+                await db.execute(
+                    'INSERT INTO line_items (invoice_id, description, quantity, unit_price) VALUES (?, ?, ?, ?)',
+                    [replacementId, lineItem.description, lineItem.quantity, lineItem.unit_price],
+                );
+            }
+            await db.execute(`UPDATE invoices
+                SET status = 'Voided', voided_at = CURRENT_TIMESTAMP, voided_by_user_id = ?, void_reason = ?
+                WHERE id = ?`, [req.user.id, voidReason, original.id]);
+            return {
+                original: await db.one('SELECT * FROM invoices WHERE id = ?', [original.id]),
+                replacement: await db.one('SELECT * FROM invoices WHERE id = ?', [replacementId]),
+            };
+        })();
+        return res.status(201).json({ original: decryptInvoice(result.original), replacement: decryptInvoice(result.replacement) });
+    } catch (error) {
+        return res.status(error.status || 400).json({ error: error.message || 'Unable to void and replace invoice.' });
+    }
+});
+app.post('/api/invoices/:id/void', async (req, res) => {
+    const voidReason = String(req.body?.reason || '').trim();
+    if (!voidReason)
+        return res.status(400).json({ error: 'Enter a reason for voiding this invoice.' });
+    if (voidReason.length > 1000)
+        return res.status(400).json({ error: 'The void reason must be 1,000 characters or fewer.' });
+    try {
+        const voidedInvoice = await db.transaction(async () => {
+            const invoice = await db.prepare(`SELECT * FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`)
+                .get(...accessibleScopeParameters(req.user), req.params.id);
+            if (!invoice) {
+                const error = new Error('Invoice not found.');
+                error.status = 404;
+                throw error;
+            }
+            if (invoice.status !== 'Sent')
+                throw new Error('Only sent, unpaid invoices can be voided without a replacement.');
+            const paymentTotal = await db.prepare('SELECT COALESCE(SUM(amount), 0) AS amount FROM payments WHERE invoice_id = ?')
+                .get(invoice.id);
+            if (Number(paymentTotal?.amount || 0) > 0)
+                throw new Error('A paid or partially paid invoice must be corrected with a credit note.');
+            await db.execute(`UPDATE invoices
+                SET status = 'Voided', voided_at = CURRENT_TIMESTAMP, voided_by_user_id = ?, void_reason = ?
+                WHERE id = ?`, [req.user.id, voidReason, invoice.id]);
+            return await db.one('SELECT * FROM invoices WHERE id = ?', [invoice.id]);
+        })();
+        return res.json({ invoice: decryptInvoice(voidedInvoice) });
+    } catch (error) {
+        return res.status(error.status || 400).json({ error: error.message || 'Unable to void invoice.' });
+    }
 });
 app.post('/api/payments', async (req, res) => {
     const { invoiceId, method = 'Manual', date, amount } = req.body;
@@ -1356,6 +1581,8 @@ app.post('/api/payments', async (req, res) => {
     //console.log("Creating payment:", { invoice });
     if (!invoice)
         return res.status(404).json({ error: 'Invoice not found.' });
+    if (invoice.status === 'Voided')
+        return res.status(400).json({ error: 'Payments cannot be recorded against a voided invoice.' });
     if (!date || !(Number(amount) > 0))
         return res.status(400).json({ error: 'Payment date and amount are required.' });
     const result = await db.prepare('INSERT INTO payments (invoice_id, client_id, date, source, method, amount, organization_id, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(invoice.id, invoice.client_id, date, 'Manual', method, Number(amount), invoice.organization_id ?? null, invoice.user_id ?? null);
@@ -1546,6 +1773,9 @@ app.post("/api/invoices/:id/send", async (req, res) => {
         .get(...accessibleScopeParameters(req.user), req.params.id));
     if (!invoice)
         return res.status(404).json({ error: "Invoice not found." });
+    const isVoidNotice = invoice.status === 'Voided' && req.body?.voidNotice === true;
+    if (invoice.status === 'Voided' && !isVoidNotice)
+        return res.status(400).json({ error: 'Voided invoices cannot be sent.' });
     const preferredProvider = (await getBusinessProfile(invoice.organization_id, invoice.user_id, invoice.business_profile_id))?.preferred_email_provider;
     const emailIntegration = await db.prepare("SELECT * FROM integrations WHERE provider IN ('mailjet', 'outlook', 'gmail') AND status = 'connected' ORDER BY CASE WHEN provider = ? THEN 0 WHEN provider = 'mailjet' THEN 1 WHEN provider = 'outlook' THEN 2 WHEN provider = 'gmail' THEN 3 ELSE 4 END, connected_at DESC LIMIT 1").get(preferredProvider || '');
     const savedMailConfig = emailIntegration ? JSON.parse(decryptValue(emailIntegration.config_json || '{}')) : {};
@@ -1554,14 +1784,27 @@ app.post("/api/invoices/:id/send", async (req, res) => {
     const invoiceForDelivery = transientLogoDataUrl
         ? { ...invoice, business: { ...businessProfile, logoDataUrl: transientLogoDataUrl } }
         : invoice;
+    const includePdfAttachment = !isVoidNotice;
     const businessName = businessProfile.name || process.env.BUSINESS_NAME || 'Your business';
-    const userTemplate = await userEmailTemplate(req.user.id, 'invoice');
-    const platformTemplate = await platformEmailTemplate('invoice');
+    const replacedInvoice = invoice.replaces_invoice_id
+        ? decryptInvoice(await db.prepare(`SELECT * FROM invoices WHERE ${accessibleScopeClause()} AND id = ?`)
+            .get(...accessibleScopeParameters(req.user), invoice.replaces_invoice_id))
+        : null;
+    if (invoice.replaces_invoice_id && !replacedInvoice)
+        return res.status(400).json({ error: 'The invoice being corrected could not be found.' });
+    const templateKey = isVoidNotice ? 'invoice_voided' : replacedInvoice ? 'invoice_replacement' : 'invoice';
+    const userTemplate = await userEmailTemplate(req.user.id, templateKey);
+    const platformTemplate = await platformEmailTemplate(templateKey);
     const templateMessageSource = userTemplate?.body || platformTemplate?.body;
     const templateSubjectSource = userTemplate?.subject || platformTemplate?.subject;
     if (!templateMessageSource || !templateSubjectSource)
         return res.status(500).json({ error: 'The invoice email template is not configured.' });
-    const templateValues = { client: invoice.client_name || 'there', invoice_number: invoice.number, amount: `${invoice.currency || 'USD'} ${Number(invoice.amount || 0).toFixed(2)}`, due_date: invoice.due_date || 'the due date', business_name: businessName };
+    const templateValues = {
+        client: invoice.client_name || 'there', invoice_number: invoice.number,
+        amount: `${invoice.currency || 'USD'} ${Number(invoice.amount || 0).toFixed(2)}`,
+        due_date: invoice.due_date || 'the due date', business_name: businessName,
+        voided_invoice_number: replacedInvoice?.number || '', void_reason: replacedInvoice?.void_reason || '',
+    };
     const fromName = renderEmailTemplate(savedMailConfig.fromName || savedMailConfig.senderName || '{{business_name}}', templateValues) || businessName;
     const templateMessage = renderEmailTemplate(templateMessageSource, templateValues);
     const templateSubject = renderEmailTemplate(templateSubjectSource, templateValues);
@@ -1578,14 +1821,14 @@ app.post("/api/invoices/:id/send", async (req, res) => {
 return res.status(501).json({ error: 'Email sending is currently disabled for testing purposes.' });*/
     if (emailIntegration?.provider === 'outlook' && savedMailConfig.authType === 'oauth2') {
         try {
-            const pdf = await createPdf(invoiceForDelivery);
-            const graphResponse = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', { method: 'POST', headers: { Authorization: `Bearer ${savedMailConfig.accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { subject: templateSubject, body: { contentType: 'Text', content: templateMessage }, toRecipients: [{ emailAddress: { address: invoice.client_email } }], attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: `${invoice.number}.pdf`, contentType: 'application/pdf', contentBytes: pdf.toString('base64') }] }, saveToSentItems: true }) });
+            const pdf = includePdfAttachment ? await createPdf(invoiceForDelivery) : null;
+            const graphResponse = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', { method: 'POST', headers: { Authorization: `Bearer ${savedMailConfig.accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { subject: templateSubject, body: { contentType: 'Text', content: templateMessage }, toRecipients: [{ emailAddress: { address: invoice.client_email } }], attachments: pdf ? [{ '@odata.type': '#microsoft.graph.fileAttachment', name: `${invoice.number}.pdf`, contentType: 'application/pdf', contentBytes: pdf.toString('base64') }] : [] }, saveToSentItems: true }) });
             if (!graphResponse.ok) {
                 const graphError = await graphResponse.text();
                 return res.status(502).json({ error: `Microsoft Graph rejected the message: ${graphError}` });
             }
-            await db.prepare("UPDATE invoices SET status = 'Sent', sent_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
-            return res.json({ ok: true, message: `Invoice ${invoice.number} sent to ${invoice.client_email}.` });
+            if (!isVoidNotice) await db.prepare("UPDATE invoices SET status = 'Sent', sent_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
+            return res.json({ ok: true, message: isVoidNotice ? `Void notice for ${invoice.number} sent to ${invoice.client_email}.` : `Invoice ${invoice.number} sent to ${invoice.client_email}.` });
         }
         catch (error) {
             return res.status(502).json({ error: error.message });
@@ -1593,15 +1836,15 @@ return res.status(501).json({ error: 'Email sending is currently disabled for te
     }
     if (emailIntegration?.provider === 'mailjet' && savedMailConfig.authType === 'mailjet') {
         try {
-            const pdf = await createPdf(invoiceForDelivery);
+            const pdf = includePdfAttachment ? await createPdf(invoiceForDelivery) : null;
             const authorization = Buffer.from(`${savedMailConfig.apiKey}:${savedMailConfig.secretKey}`).toString('base64');
-            const mailjetResponse = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: savedMailConfig.senderEmail, Name: fromName }, To: [{ Email: invoice.client_email, Name: invoice.client_name }], Subject: templateSubject, TextPart: templateMessage, Attachments: [{ ContentType: 'application/pdf', Filename: `${invoice.number}.pdf`, Base64Content: pdf.toString('base64') }] }] }) });
+            const mailjetResponse = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: savedMailConfig.senderEmail, Name: fromName }, To: [{ Email: invoice.client_email, Name: invoice.client_name }], Subject: templateSubject, TextPart: templateMessage, Attachments: pdf ? [{ ContentType: 'application/pdf', Filename: `${invoice.number}.pdf`, Base64Content: pdf.toString('base64') }] : [] }] }) });
             if (!mailjetResponse.ok) {
                 const mailjetError = await mailjetResponse.text();
                 return res.status(502).json({ error: `Mailjet rejected the message: ${mailjetError}` });
             }
-            await db.prepare("UPDATE invoices SET status = 'Sent', sent_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
-            return res.json({ ok: true, message: `Invoice ${invoice.number} sent to ${invoice.client_email}.` });
+            if (!isVoidNotice) await db.prepare("UPDATE invoices SET status = 'Sent', sent_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
+            return res.json({ ok: true, message: isVoidNotice ? `Void notice for ${invoice.number} sent to ${invoice.client_email}.` : `Invoice ${invoice.number} sent to ${invoice.client_email}.` });
         }
         catch (error) {
             return res.status(502).json({ error: error.message });
@@ -1620,18 +1863,18 @@ return res.status(501).json({ error: 'Email sending is currently disabled for te
             secure: savedMailConfig.secure ?? process.env.SMTP_SECURE === "true",
             auth: { user: smtpUser, pass: smtpPass },
         });
-        const pdf = await createPdf(invoiceForDelivery);
+        const pdf = includePdfAttachment ? await createPdf(invoiceForDelivery) : null;
         await transporter.sendMail({
             from: { name: fromName, address: process.env.INVOICE_FROM || smtpUser },
             to: invoice.client_email,
             subject: templateSubject,
             text: templateMessage,
-            attachments: [{ filename: `${invoice.number}.pdf`, content: pdf }],
+            attachments: pdf ? [{ filename: `${invoice.number}.pdf`, content: pdf }] : [],
         });
-        await db.prepare("UPDATE invoices SET status = 'Sent', sent_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
+        if (!isVoidNotice) await db.prepare("UPDATE invoices SET status = 'Sent', sent_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
         res.json({
             ok: true,
-            message: `Invoice ${invoice.number} sent to ${invoice.client_email}.`,
+            message: isVoidNotice ? `Void notice for ${invoice.number} sent to ${invoice.client_email}.` : `Invoice ${invoice.number} sent to ${invoice.client_email}.`,
         });
     }
     catch (error) {

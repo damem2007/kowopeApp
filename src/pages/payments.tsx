@@ -24,7 +24,7 @@ export function payments() {
           </div>
           <SearchPicker id="paymentsClientPicker" label="Client" value={selectedClientId} options={clientOptions} allLabel="All clients" onChange={clientId => { state.paymentsClientId = clientId; state.paymentsPage = 1; }} />
         </section>
-    <div className="card tbw">
+    <div className="card tbw mobile-payment-list">
       <table><thead><tr><th>Date</th><th>Invoice</th><th>Client</th><th>Source</th><th className="r">Amount</th></tr></thead>
         <tbody>
           {filteredPayments.length ? paymentPagination.rows.map((payment, paymentIndex) => {
@@ -32,10 +32,10 @@ export function payments() {
             const clientName = state.clientNames[payment.c] || '—';
             const clientId = state.clientIds[payment.c];
             return <tr key={payment.id || `${payment.inv}-${payment.d}-${paymentIndex}`}>
-              <td>{formatDate(payment.d)}</td>
-              <td>{invoice ? <button className="btn s sm" onClick={() => openInvoice(String(invoice.id))}>{payment.inv}</button> : <b>{payment.inv}</b>}</td>
-              <td>{clientId ? <button className="btn s sm" onClick={() => viewClient(clientId)}>{clientName.split(' (')[0]}</button> : clientName}</td>
-              <td>{renderPill(payment.m, 'Sent')}</td><td className="r">{formatMoney(payment.a)}</td></tr>;
+              <td data-label="Date">{formatDate(payment.d)}</td>
+              <td data-label="Invoice">{invoice ? <button className="btn s sm" onClick={() => openInvoice(String(invoice.id))}>{payment.inv}</button> : <b>{payment.inv}</b>}</td>
+              <td data-label="Client">{clientId ? <button className="btn s sm" onClick={() => viewClient(clientId)}>{clientName.split(' (')[0]}</button> : clientName}</td>
+              <td data-label="Source">{renderPill(payment.m, 'Sent')}</td><td data-label="Amount" className="r">{formatMoney(payment.a)}</td></tr>;
           }) : <tr><td colSpan={5} className="mut">No payments match these filters.</td></tr>}
         </tbody>
       </table>

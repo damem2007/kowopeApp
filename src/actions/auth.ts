@@ -97,5 +97,48 @@ export const readGuestLogo = input => { const file = input.files?.[0]; if (!file
 const guestPayload = () => { syncGuestEditor(); const value = state.guestInvoice; const items = value.items.filter(item => item.d || item.p > 0); const subtotal = items.reduce((sum, item) => sum + item.q * item.p, 0); const discount = value.dt === '%' ? subtotal * value.dv / 100 : value.dv; const taxAmount = (subtotal - discount) * value.tax / 100; const total = subtotal - discount + taxAmount; return { number: 'GUEST-INVOICE', clientName: value.clientName, clientEmail: value.clientEmail, clientAddress: value.clientAddress, description: items.map(item => item.d || 'Line item').join(', '), lineItems: items.map(item => ({ description: item.d, quantity: item.q, unitPrice: item.p })), amount: total, subtotal, discount, taxAmount, taxName: value.tn, taxRate: value.tax, dueDate: value.dueDate || null, currency: value.currency, currencySymbol: guestCurrencySymbol(), paymentInstructions: value.notes, business: { name: value.businessName, address: value.businessAddress, email: value.businessEmail, phone: value.businessPhone, logoDataUrl: value.logoDataUrl } } }
 export const guestPreview = async () => { const response = await fetch('/api/guest/invoices/preview/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guestPayload()) }); if (!response.ok) return toast('Unable to generate the guest invoice.', undefined, { error: true, persistent: true }); const url = URL.createObjectURL(await response.blob()); window.open(url, '_blank', 'noopener,noreferrer'); setTimeout(() => URL.revokeObjectURL(url), 60000) }
 export const guestDownload = async () => { const response = await fetch('/api/guest/invoices/download/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guestPayload()) }); if (!response.ok) return toast('Unable to download the guest invoice.', undefined, { error: true, persistent: true }); const objectUrl = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = objectUrl; link.download = 'guest-invoice.pdf'; link.click(); setTimeout(() => URL.revokeObjectURL(objectUrl), 60000); state.guestInvoice.logoDataUrl = ''; render() }
-export const changePassword = async () => { try { const response = await fetch('/api/auth/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: querySelector('#current-password').value, newPassword: querySelector('#new-password').value }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Unable to change password'); querySelector('#current-password').value = ''; querySelector('#new-password').value = ''; toast('Password updated') } catch (error) { toast(error.message) } }
-export const setSignupAllowed = async allowed => { try { const response = await fetch('/api/platform/user-management', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allowSignup: allowed }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Unable to update user management'); state.allowSignup = result.allowSignup; toast(allowed ? 'User account creation enabled' : 'User account creation disabled') } catch (error) { toast(error.message) } }
+export const changePassword = async () => { try { const response = await fetch('/api/auth/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: querySelector('#current-password').value, newPassword: querySelector('#new-password').value }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Unable to change password'); querySelector('#current-password').value = ''; querySelector('#new-password').value = ''; toast('Password updated'); return true } catch (error) { toast(error.message); return false } }
+const updatePlatformUserManagement = async (changes, successMessage) => {
+  try {
+    const currentManagement = state.platformUserManagement || {}
+    const response = await fetch('/api/platform/user-management', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        allowSignup: changes.allowSignup ?? currentManagement.allowSignup ?? state.allowSignup,
+        maxBusinessProfilesPerUser: changes.maxBusinessProfilesPerUser ?? currentManagement.maxBusinessProfilesPerUser ?? 3,
+      }),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'Unable to update user management')
+    state.allowSignup = result.allowSignup
+    state.platformUserManagement = result
+    render()
+    toast(successMessage)
+    return true
+  } catch (error) { toast(error.message, undefined, { error: true, persistent: true }); return false }
+}
+export const setSignupAllowed = async allowed => updatePlatformUserManagement({ allowSignup: allowed }, allowed ? 'User account creation enabled' : 'User account creation disabled')
+export const saveBusinessProfileLimit = async () => {
+  const maximum = Number(querySelector('#max-business-profiles-per-user').value)
+  await updatePlatformUserManagement({ maxBusinessProfilesPerUser: maximum }, 'Default business profile limit saved')
+}
+export const savePlatformUserManagement = async () => {
+  const maximum = Number(querySelector('#max-business-profiles-per-user').value)
+  const allowSignup = querySelector('#allow-signup').checked
+  return updatePlatformUserManagement({ allowSignup, maxBusinessProfilesPerUser: maximum }, 'Account creation settings saved')
+}
+export const setUserBusinessProfileLimit = async (userId, maximum) => {
+  try {
+    const response = await fetch(`/api/platform/users/${encodeURIComponent(userId)}/business-profile-limit`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ maxBusinessProfilesOverride: maximum === '' ? null : Number(maximum) }),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'Unable to update business profile limit')
+    const user = state.platformUsers.find(platformUser => platformUser.id === userId)
+    if (user) user.max_business_profiles_override = result.maxBusinessProfilesOverride
+    render()
+    toast(result.message)
+    return true
+  } catch (error) { toast(error.message, undefined, { error: true, persistent: true }); return false }
+}

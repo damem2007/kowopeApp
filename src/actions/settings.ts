@@ -140,7 +140,8 @@ export const saveInvoiceNumbering = async () => {
     if (foundTokens.some(token => !allowedTokens.has(token)) ||
         leftover.includes('{') || leftover.includes('}') ||
         !invoiceFormat.includes('{NUMBER}')) {
-      return toast('Use only {PREFIX}, {YYYY}, {YY}, and {NUMBER}; {NUMBER} is required.')
+      toast('Use only {PREFIX}, {YYYY}, {YY}, and {NUMBER}; {NUMBER} is required.')
+      return false
     }
 
     // PATCH only the numbering columns: leave name, address, logo, etc. intact.
@@ -158,8 +159,10 @@ export const saveInvoiceNumbering = async () => {
       invoiceFormat: saved.invoice_number_format ?? invoiceFormat,
     }
     toast('Invoice numbering saved')
+    return true
   } catch (error) {
     toast(error.message)
+    return false
   }
 }
 
@@ -205,13 +208,16 @@ export const delCur = async currencyCode => {
     const response = await fetch(`/api/currencies/${encodeURIComponent(currencyCode)}`, { method: 'DELETE' });
     if (!response.ok) {
       const result = await response.json();
-      return toast(result.error || 'Unable to remove currency');
+      toast(result.error || 'Unable to remove currency');
+      return false;
     }
     delete currencySigns[currencyCode];
     delete currencyNames[currencyCode];
     toast(currencyCode + " removed");
+    return true;
   } catch (error) {
     toast(error.message);
+    return false;
   }
 }
 
@@ -246,19 +252,28 @@ export const runManualBackup = async () => {
 
 export const saveSecuritySettings = async () => {
   const backup = state.securitySettings?.backup || {}
+  const password = state.securitySettings?.password || {}
+  const inputValue = (selector, fallback = '') => {
+    const input = document.querySelector(selector)
+    return input instanceof HTMLInputElement ? input.value : fallback
+  }
+  const inputChecked = (selector, fallback = false) => {
+    const input = document.querySelector(selector)
+    return input instanceof HTMLInputElement ? input.checked : fallback
+  }
   const responseBody = {
     backup: {
-      recipientEmail: querySelector('#backup-email').value.trim(),
-      intervalDays: Number(querySelector('#backup-interval').value) || 14,
-      enabled: querySelector('#backup-enabled').checked,
+      recipientEmail: inputValue('#backup-email', backup.recipient_email || '').trim(),
+      intervalDays: Number(inputValue('#backup-interval', String(backup.interval_days || 14))) || 14,
+      enabled: inputChecked('#backup-enabled', Boolean(backup.enabled)),
     },
     password: {
-      resetTokenMinutes: Number(querySelector('#reset-expiry').value) || 15,
-      passwordMinLength: Number(querySelector('#password-min-length').value) || 12,
-      requireUppercase: querySelector('#password-uppercase').checked,
-      requireLowercase: querySelector('#password-lowercase').checked,
-      requireNumber: querySelector('#password-number').checked,
-      requireSymbol: querySelector('#password-symbol').checked,
+      resetTokenMinutes: Number(inputValue('#reset-expiry', String(password.reset_token_minutes || 15))) || 15,
+      passwordMinLength: Number(inputValue('#password-min-length', String(password.password_min_length || 12))) || 12,
+      requireUppercase: inputChecked('#password-uppercase', Boolean(password.require_uppercase)),
+      requireLowercase: inputChecked('#password-lowercase', Boolean(password.require_lowercase)),
+      requireNumber: inputChecked('#password-number', Boolean(password.require_number)),
+      requireSymbol: inputChecked('#password-symbol', Boolean(password.require_symbol)),
     },
   }
   try {
@@ -267,5 +282,9 @@ export const saveSecuritySettings = async () => {
     if (!response.ok) throw new Error(result.error || 'Unable to save security settings')
     state.securitySettings = result
     toast('Account security settings saved')
-  } catch (error) { toast(error.message) }
+    return true
+  } catch (error) {
+    toast(error.message)
+    return false
+  }
 }

@@ -37,7 +37,7 @@ const selectedTemplate = () => state.emailTemplates.find(template => template.te
 
 export const saveEmailTemplate = async () => {
   const template = selectedTemplate();
-  if (!template) return;
+  if (!template) return false;
   try {
     const response = await fetch(`${endpoint()}/${encodeURIComponent(template.templateKey)}`, {
       method: 'PUT',
@@ -50,8 +50,10 @@ export const saveEmailTemplate = async () => {
     Object.assign(template, saved, { customized: state.authUserRole === 'owner' ? false : true });
     toast('Email template saved.');
     render();
+    return true;
   } catch (error) {
     toast(error.message || 'Unable to save email template.', undefined, { error: true, persistent: true });
+    return false;
   }
 };
 

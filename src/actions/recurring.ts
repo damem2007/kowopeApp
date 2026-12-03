@@ -97,7 +97,8 @@ export const cancelRecurring = async recurringIndex => {
       toast('Recurring service deleted because it has no issued or paid invoices.')
     }
     render()
-  } catch (error) { toast(error.message) }
+    return true
+  } catch (error) { toast(error.message); return false }
 }
 
 export const svNew = clientIndex => {

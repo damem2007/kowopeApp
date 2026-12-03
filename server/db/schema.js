@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS recurring_schedules (
   next_run_at TEXT NOT NULL,
   end_at TEXT,
   auto_send INTEGER NOT NULL DEFAULT 0,
-  source_invoice_id TEXT REFERENCES invoices(id),
+  source_invoice_id TEXT REFERENCES invoices(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS schedule_price_history (

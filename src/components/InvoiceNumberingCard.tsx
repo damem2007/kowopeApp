@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { state } from '../modules/store.ts';
 import { saveInvoiceNumbering } from '../actions/settings.ts';
+import { clearSettingsDirty, markSettingsDirty } from '../modules/settingsChanges.ts';
 const DEFAULT_FORMAT = '{PREFIX}{YYYY}-{NUMBER}';
 type BusinessProfile = {
   id?: number | null;
@@ -33,6 +34,7 @@ export function InvoiceNumberingCard() {
     setDraft(initialDraft(profile));
   }, [profile?.id]);
   const changeBusiness = (event: React.ChangeEvent<HTMLSelectElement>) => {
+    if (appState.settingsDirtyKind === 'numbering') return;
     const newIndex = Number(event.currentTarget.value);
     appState.numberingBusinessIndex = newIndex;
     appState.numberingBusinessProfileId = profiles[newIndex].id;
@@ -44,6 +46,7 @@ export function InvoiceNumberingCard() {
     return draft.format.replaceAll('{PREFIX}', draft.prefix).replaceAll('{YYYY}', year).replaceAll('{YY}', year.slice(-2)).replaceAll('{NUMBER}', String(1).padStart(padding, '0'));
   }, [draft]);
   const insertToken = (token: string) => {
+    markSettingsDirty('numbering');
     setDraft(current => ({
       ...current,
       format: current.format + token
@@ -57,22 +60,31 @@ export function InvoiceNumberingCard() {
         </div>
       </div>
       {profiles.length === 0 ? <p className="mut">Save a business profile to configure its invoice numbering.</p> : <>
-          <div className="settings-fields">
+          <div className="settings-fields numbering-business-field">
             <label className="fl" htmlFor="numbering-business">Business profile
               <select id="numbering-business" value={index} onChange={changeBusiness}>
                 {profiles.map((item, profileIndex) => <option key={item.id} value={profileIndex}>{item.n || `Business ${item.id}`}</option>)}
               </select>
             </label>
           </div>
-          <div className="settings-fields">
+          <div className="settings-fields numbering-input-fields">
             <label className="fl" htmlFor="invoice-format">Format pattern
-              <input id="invoice-format" value={draft.format} onChange={event => setDraft(current => ({...current,format: event.target.value}))} />
+              <input id="invoice-format" value={draft.format} onChange={event => {
+                markSettingsDirty('numbering');
+                setDraft(current => ({...current,format: event.target.value}));
+              }} />
             </label>
             <label className="fl" htmlFor="invoice-prefix">Prefix value
-              <input id="invoice-prefix" value={draft.prefix} onChange={event => setDraft(current => ({...current,prefix: event.target.value}))} />
+              <input id="invoice-prefix" value={draft.prefix} onChange={event => {
+                markSettingsDirty('numbering');
+                setDraft(current => ({...current,prefix: event.target.value}));
+              }} />
             </label>
             <label className="fl" htmlFor="invoice-padding">Number padding
-            <input id="invoice-padding" type="number" min="1" max="10" value={draft.padding} onChange={event => setDraft(current => ({...current,padding: event.target.value}))} />
+            <input id="invoice-padding" type="number" min="1" max="10" value={draft.padding} onChange={event => {
+              markSettingsDirty('numbering');
+              setDraft(current => ({...current,padding: event.target.value}));
+            }} />
             </label>
           </div>
           <p className="settings-sub">Insert a format token:</p>
@@ -81,7 +93,9 @@ export function InvoiceNumberingCard() {
           </div>
           <div className="preview numbering-preview">Example: <b id="invoice-format-example">{preview}</b></div>
           <div className="settings-footer numbering-footer">
-            <button className="btn" type="button" onClick={saveInvoiceNumbering}>Save numbering</button>
+            <button className="btn" type="button" onClick={async () => {
+              if (await saveInvoiceNumbering()) clearSettingsDirty();
+            }}>Save numbering</button>
           </div>
         </>}
     </section>;

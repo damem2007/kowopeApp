@@ -117,13 +117,14 @@ export function InvoiceEditor() {
         <div className="invoice-lines">
           <div className="invoice-lines-head"><span>Description</span><span>Qty</span><span>Price</span><span className="r">Amount</span><span></span></div>
           {invoice.lineItems.map((line: any, index: number) => <div className="invoice-line" key={index}>
-            <input placeholder="What did you deliver?" value={line.description} onChange={event => updateItem(index, {
+            <input aria-label={`Description for line ${index + 1}`} placeholder="What did you deliver?" value={line.description} onChange={event => updateItem(index, {
             description: event.target.value
           })} />
-            <input className="quantity-input" type="number" min="0" value={line.quantity} onChange={event => updateItem(index, {
+            <div className="invoice-line-mobile-labels" aria-hidden="true"><span>Qty</span><span>Price</span><span>Amount</span><span /></div>
+            <input aria-label={`Quantity for line ${index + 1}`} className="quantity-input" type="number" min="0" value={line.quantity} onChange={event => updateItem(index, {
             quantity: Number(event.target.value)
           })} />
-            <input type="number" min="0" step="0.01" value={line.unitPrice} onChange={event => updateItem(index, {
+            <input aria-label={`Price for line ${index + 1}`} type="number" min="0" step="0.01" value={line.unitPrice} onChange={event => updateItem(index, {
             unitPrice: Number(event.target.value)
           })} />
             <span className="invoice-money">{formatMoney(Number(line.quantity) * Number(line.unitPrice))}</span>

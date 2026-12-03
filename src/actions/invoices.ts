@@ -235,6 +235,56 @@ export const send = async id => {
     toast((invoice?.number || id) + ' sent')
   } catch (error) { toast(error.message) }
 }
+export const voidAndReplace = async (id, reason) => {
+  const originalInvoice = state.invoices.find(invoice => String(invoice.id) === String(id))
+  if (!originalInvoice) return toast('Invoice not found.')
+  const voidReason = String(reason || '').trim()
+  if (!voidReason) { toast('Enter a reason for voiding this invoice.'); return false }
+  try {
+    const response = await fetch(`/api/invoices/${encodeURIComponent(id)}/void-and-replace`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: voidReason }),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'Unable to void and replace invoice')
+    originalInvoice.s = 'Voided'
+    const clientIndex = state.clientIds.findIndex(clientId => clientId === result.replacement.client_id)
+    state.invoices.unshift({
+      id: result.replacement.id, number: result.replacement.number, c: Math.max(0, clientIndex),
+      a: Number(result.replacement.amount), due: result.replacement.due_date || '',
+      s: result.replacement.status || 'Draft', rec: false, cur: result.replacement.currency || 'USD',
+      n: result.replacement.payment_instructions || '',
+      businessProfileId: result.replacement.business_profile_id ?? null,
+      replacesInvoiceId: result.replacement.replaces_invoice_id ?? null,
+    })
+    state.activeModal = null
+    toast(`${originalInvoice.number} voided. Correct and send ${result.replacement.number}.`)
+    await editDraft(String(result.replacement.id))
+    return true
+  } catch (error) { toast(error.message); return false }
+}
+export const voidInvoice = async (id, reason) => {
+  const invoice = state.invoices.find(candidate => String(candidate.id) === String(id))
+  if (!invoice) return toast('Invoice not found.')
+  const voidReason = String(reason || '').trim()
+  if (!voidReason) { toast('Enter a reason for voiding this invoice.'); return false }
+  try {
+    const response = await fetch(`/api/invoices/${encodeURIComponent(id)}/void`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: voidReason }),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'Unable to void invoice')
+    invoice.s = result.invoice.status || 'Voided'
+    const noticeResponse = await fetch(`/api/invoices/${encodeURIComponent(id)}/send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voidNotice: true }),
+    })
+    const noticeResult = await noticeResponse.json()
+    state.activeModal = null
+    render()
+    if (noticeResponse.ok) toast(`${invoice.number} voided and the client was notified.`)
+    else toast(`${invoice.number} voided, but the client notice was not sent: ${noticeResult.error || 'Email delivery failed.'}`)
+    return true
+  } catch (error) { toast(error.message); return false }
+}
 export const dup = async id => {
   const sourceInvoice = state.invoices.find(candidate => candidate.id === id)
   if (!sourceInvoice) return toast('Unable to duplicate invoice')
@@ -275,11 +325,28 @@ export const del = async id => {
   try {
     const response = await fetch(`/api/invoices/${id}`, { method: 'DELETE' });
     const result = response.status === 204 ? {} : await response.json();
-    if (!response.ok) throw new Error(result.error || 'Unable to delete invoice')
+    if (!response.ok) {
+      throw new Error(result.error || 'Unable to delete invoice');
+    }
     const index = state.invoices.findIndex(invoice => invoice.id === id);
     if (index >= 0) state.invoices.splice(index, 1);
+    if (Array.isArray(result.deletedScheduleIds)) {
+      state.recurringServices = state.recurringServices.filter(schedule => !result.deletedScheduleIds.includes(schedule.id));
+    }
+    if (Array.isArray(result.detachedScheduleIds)) {
+      state.recurringServices.forEach(schedule => {
+        if (result.detachedScheduleIds.includes(schedule.id)) {
+          schedule.sourceInvoiceId = null;
+          schedule.src = '';
+        }
+      });
+    }
     toast((invoice?.number || id) + ' deleted')
-  } catch (error) { toast(error.message) }
+    return true;
+  } catch (error) {
+    toast(error.message)
+    return false;
+  }
 }
 
 export const downloadInvoice = async id => {

@@ -8,6 +8,7 @@ import { editClient, viewClientInvoices } from '../actions/clients.ts';
 import { newInv } from '../actions/invoices.ts';
 import { svNew } from '../actions/recurring.ts';
 import { render } from '../ui/render.tsx';
+import { closeEllipsisMenu, toggleEllipsisMenu } from '../modules/ellipsisMenus.ts';
 
 const formatInvoiceTotals = (invoices, amountForInvoice) => {
   const totals = currencyTotals(invoices, amountForInvoice)
@@ -34,7 +35,7 @@ export function clients() {
   const filteredClients = clientSummaries.filter(client => (clientView !== 'balance' || client.outstandingAmount > 0) && `${client.clientName} ${client.clientDetails.e || ''} ${client.clientDetails.p || ''}`.toLowerCase().includes(query));
   const clientPagination = paginate(filteredClients, 'clients');
   const clientRows = clientPagination.rows.map(client => <tr key={client.clientId || client.clientIndex}>
-    <td>
+    <td data-label="Client">
       <div className="client-cell">
         <span className="client-avatar" onClick={() => viewClientInvoices(client.clientId)}>{client.clientName.split(/\s+/).filter(word => /^[A-Za-z]/.test(word)).slice(0, 2).map(word => word[0]).join('').toUpperCase() || 'C'}</span>
         <div style={{"textAlign": "left"}}>
@@ -44,13 +45,13 @@ export function clients() {
         </div>
       </div>
     </td>
-    <td className="r"><button className="btn s sm" onClick={() => viewClientInvoices(client.clientId)}>{client.clientInvoices.length}</button></td>
-    <td className="r"><b>{formatInvoiceTotals(client.issuedInvoices, invoice => invoice.a)}</b>
+    <td data-label="Invoices" className="r"><button className="btn s sm" onClick={() => viewClientInvoices(client.clientId)}>{client.clientInvoices.length}</button></td>
+    <td data-label="Billed" className="r"><b>{formatInvoiceTotals(client.issuedInvoices, invoice => invoice.a)}</b>
     {client.clientInvoices.length === 0 ? <button className="client-first-invoice" onClick={() => newInv(client.clientIndex)}>Add first invoice</button> : client.draftInvoices.length > 0 && <span className="client-draft-note">+ {formatInvoiceTotals(client.draftInvoices, invoice => invoice.a)} in drafts</span>}</td>
-    <td className={`r client-outstanding ${client.outstandingAmount > 0 ? 'has-balance' : ''}`}>{client.outstandingAmount > 0 ? client.outstanding : '—'}</td>
-    <td className="r">
-      <details><summary aria-label={`Actions for ${client.clientName}`}>⋯</summary>
-        <div className="menu">
+    <td data-label="Outstanding" className={`r client-outstanding ${client.outstandingAmount > 0 ? 'has-balance' : ''}`}>{client.outstandingAmount > 0 ? client.outstanding : '—'}</td>
+    <td data-label="Actions" className="r">
+      <details open={state.openEllipsisMenu === `client:${client.clientId ?? client.clientIndex}`}><summary aria-label={`Actions for ${client.clientName}`} onClick={event => { event.preventDefault(); toggleEllipsisMenu(`client:${client.clientId ?? client.clientIndex}`); }}>⋯</summary>
+        <div className="menu" onClick={closeEllipsisMenu}>
           <button onClick={() => editClient(client.clientIndex)}>Edit client</button>
           <button onClick={() => { state.pc = client.clientIndex; state.activeModal = 'past'; render(); }}>Add past invoice</button>
           <button onClick={() => svNew(client.clientIndex)}>Recurring service</button>

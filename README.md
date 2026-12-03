@@ -47,6 +47,10 @@ node scripts/apply-remote-invoice-number-scope-pg.js
 node scripts/apply-remote-invoice-discount-pg.js
 node scripts/apply-remote-invoice-financial-snapshot-pg.js
 node scripts/apply-remote-invoice-payment-reminders-pg.js
+node scripts/apply-remote-platform-email-template-defaults-pg.js
+node scripts/apply-remote-voided-invoice-replacements-pg.js
+node scripts/apply-remote-separate-void-email-templates-pg.js
+node scripts/apply-remote-business-profile-limits-pg.js
 ```
 
 The API verifies these PostgreSQL migration versions during startup and reports

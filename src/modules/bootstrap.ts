@@ -2,9 +2,23 @@ import { state } from './store.ts'
 import { providers, currencySigns, currencyNames } from './catalog.tsx'
 import { render } from '../ui/render.tsx'
 
+const recurringFrequencyLabel = value => ({
+  weekly: 'Weekly',
+  biweekly: 'Biweekly',
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+  yearly: 'Yearly',
+}[String(value || '').trim().toLowerCase()] || String(value || 'Monthly'))
+
+const recurringCalendarDay = value => {
+  const text = value instanceof Date ? value.toISOString() : String(value || '')
+  const match = text.match(/^\d{4}-\d{2}-\d{2}/)
+  return match ? match[0] : ''
+}
+
 export async function bootKowope() {
   const authResponse = await fetch('/api/auth/status')
-  console.log(authResponse);
+  // console.log(authResponse);
   const authStatus = await authResponse.json()
   state.allowSignup = authStatus.allowSignup
   state.ownerSetupRequired = Boolean(authStatus.ownerSetupRequired)
@@ -18,7 +32,7 @@ export async function bootKowope() {
     // Fetch all accessible business profiles to preserve multi-business selection.
     const endpoints = ['/api/clients', '/api/invoices', '/api/business-profiles', '/api/integrations', '/api/payments', '/api/recurring', '/api/currencies']
     endpoints.push('/api/organization')
-    if (state.authUserRole === 'owner') endpoints.push('/api/account/security', '/api/platform/users')
+    if (state.authUserRole === 'owner') endpoints.push('/api/account/security', '/api/platform/users', '/api/platform/user-management')
     const responses = await Promise.allSettled(endpoints.map(endpoint => fetch(endpoint)))
     const parseJsonResponse = async (response, endpoint) => {
       const responseType = response.headers.get('content-type') || ''
@@ -50,6 +64,7 @@ export async function bootKowope() {
     if (state.authUserRole === 'owner') {
       state.securitySettings = await readResponse(responses[8], '/api/account/security', null)
       state.platformUsers = await readResponse(responses[9], '/api/platform/users', [])
+      state.platformUserManagement = await readResponse(responses[10], '/api/platform/user-management', null)
     }
     currencies.forEach(currency => { currencySigns[currency.code] = currency.sign; currencyNames[currency.code] = currency.name })
     const firstBusinessProfile = businessProfiles[0] || {}
@@ -57,9 +72,9 @@ export async function bootKowope() {
     state.clientNames = clients.map(clientRecord => clientRecord.name)
     state.clientIds = clients.map(clientRecord => clientRecord.id)
     state.clientDetails = clients.map(clientRecord => ({ e: clientRecord.email, p: clientRecord.phone || '', a: clientRecord.address || '' }))
-    state.invoices = invoices.map(invoiceRecord => ({ businessProfileId: invoiceRecord.business_profile_id ?? null, id: invoiceRecord.id, number: invoiceRecord.number, c: Math.max(0, clients.findIndex(clientRecord => clientRecord.id === invoiceRecord.client_id)), a: Number(invoiceRecord.amount), due: invoiceRecord.due_date || '', s: invoiceRecord.status, rec: false, cur: invoiceRecord.currency || 'USD', n: invoiceRecord.payment_instructions || '' }))
+    state.invoices = invoices.map(invoiceRecord => ({ businessProfileId: invoiceRecord.business_profile_id ?? null, replacesInvoiceId: invoiceRecord.replaces_invoice_id ?? null, id: invoiceRecord.id, number: invoiceRecord.number, c: Math.max(0, clients.findIndex(clientRecord => clientRecord.id === invoiceRecord.client_id)), a: Number(invoiceRecord.amount), due: invoiceRecord.due_date || '', s: invoiceRecord.status, rec: Boolean(invoiceRecord.schedule_id), cur: invoiceRecord.currency || 'USD', n: invoiceRecord.payment_instructions || '' }))
     state.payments = paymentRecords.map(paymentRecord => ({ invoiceId: paymentRecord.invoice_id, d: paymentRecord.date, inv: paymentRecord.invoice_number || paymentRecord.invoice_id, c: Math.max(0, clients.findIndex(clientRecord => clientRecord.id === paymentRecord.client_id)), m: paymentRecord.method || paymentRecord.source || 'Manual', a: Number(paymentRecord.amount) }))
-    state.recurringServices = recurringRecords.map(scheduleRecord => ({ businessProfileId: scheduleRecord.business_profile_id ?? null, id: scheduleRecord.id, c: Math.max(0, clients.findIndex(clientRecord => clientRecord.id === scheduleRecord.client_id)), a: Number(scheduleRecord.current_amount || 0), d: scheduleRecord.description, f: scheduleRecord.frequency, next: scheduleRecord.next_run_at, endAt: scheduleRecord.end_at || null, st: scheduleRecord.status === 'active' ? 'Active' : scheduleRecord.status === 'cancelled' ? 'Cancelled' : scheduleRecord.status === 'completed' ? 'Completed' : 'Paused', auto: scheduleRecord.auto_send, sourceInvoiceId: scheduleRecord.source_invoice_id || null, src: scheduleRecord.source_invoice_number || '' }))
+    state.recurringServices = recurringRecords.map(scheduleRecord => ({ businessProfileId: scheduleRecord.business_profile_id ?? null, id: scheduleRecord.id, c: Math.max(0, clients.findIndex(clientRecord => clientRecord.id === scheduleRecord.client_id)), a: Number(scheduleRecord.current_amount || 0), d: scheduleRecord.description, f: recurringFrequencyLabel(scheduleRecord.frequency), next: recurringCalendarDay(scheduleRecord.next_run_at), endAt: recurringCalendarDay(scheduleRecord.end_at), st: scheduleRecord.status === 'active' ? 'Active' : scheduleRecord.status === 'cancelled' ? 'Cancelled' : scheduleRecord.status === 'completed' ? 'Completed' : 'Paused', auto: scheduleRecord.auto_send, sourceInvoiceId: scheduleRecord.source_invoice_id || null, src: scheduleRecord.source_invoice_number || '' }))
     state.numberingBusinessProfileId = businessProfiles[0]?.id ?? null
     state.numberingBusinessIndex = 0
     state.businessProfiles = businessProfiles.length ? businessProfiles.map(businessProfile => ({ id: businessProfile.id, n: businessProfile.name || 'Your business', a: businessProfile.address || '', e: businessProfile.email || '', p: businessProfile.phone || '', paymentInstructions: businessProfile.payment_instructions || '', invoicePrefix: businessProfile.invoice_prefix || 'INV-', invoicePadding: businessProfile.invoice_number_padding || 4, invoiceFormat: businessProfile.invoice_number_format || '{PREFIX}{YYYY}-{NUMBER}', preferredEmailProvider: businessProfile.preferred_email_provider || '', logoDataUrl: businessProfile.logo_data_url || '' })) : [{ n: 'Your business', a: '', e: '', p: '', paymentInstructions: '', invoicePrefix: 'INV-', invoicePadding: 4, invoiceFormat: '{PREFIX}{YYYY}-{NUMBER}', preferredEmailProvider: '', logoDataUrl: '' }]
