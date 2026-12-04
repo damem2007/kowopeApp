@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+README_TEST.md
 
 data/*.db
 data/*.sqlite

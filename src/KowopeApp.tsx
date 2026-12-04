@@ -18,6 +18,7 @@ import { platformUsers } from './pages/platformUsers.tsx'
 import { organization } from './pages/organization.tsx'
 import { guestEditor } from './pages/guestEditor.tsx'
 import { guestPreview } from './pages/guestPreview.tsx'
+import { Onboarding } from './components/Onboarding.tsx'
 
 type LegacyState = Record<string, any>
 
@@ -77,5 +78,5 @@ export function App({ onDismissToast }: AppProps) {
     </div>
   )
 
-  return <>{progress}{content}{wizard}{overlay}{notice}</>
+  return <>{progress}{content}{wizard}{overlay}{notice}<Onboarding /></>
 }

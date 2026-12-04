@@ -20,13 +20,16 @@ function installApiFeedback() {
     const indicator = document.getElementById('api-progress')
     if (indicator) indicator.hidden = pendingRequests === 0
   }
-  window.fetch = async (input, options = {}) => {
+  window.fetch = async (input, options: RequestInit = {}) => {
     const url = typeof input === 'string' ? input : (input as Request).url || String(input)
     if (!url.includes('/api/')) return nativeFetch(input, options)
     pendingRequests += 1
     updateLoadingState()
     try {
       const response = await nativeFetch(input, options)
+      if (response.ok && options.method && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(options.method).toUpperCase()) && /\/api\/(business-profile|clients|invoices|payments)(?:\/|$|\?)/.test(url)) {
+        window.dispatchEvent(new Event('kowope-activity'))
+      }
       if (!response.ok && !url.includes('/api/auth/status')) {
         let message = `Request failed (${response.status})`
         try {

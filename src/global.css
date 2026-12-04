@@ -533,3 +533,53 @@ main.settings-prototype-content{max-width:none!important;min-height:0;padding:0!
   .clients-list-card .client-draft-note{white-space:normal}
 }
 @media(max-width:360px){.mobile-tabs a{font-size:9px}}
+
+/* Phone-sized controls and compact records. */
+@media(max-width:600px){
+  .invoice-template-page .invoice-filter-actions{flex:0 0 auto;width:100%;gap:10px}
+  .invoice-template-page .invoice-filter-actions>*{flex:0 0 auto;min-height:0;width:100%}
+  .invoice-template-page .invoice-client-filter{width:100%}
+  .invoice-template-page .invoice-client-picker{flex:0 0 auto;width:100%;max-width:100%}
+  .invoice-template-page .invoice-search{flex:0 0 auto;height:44px;width:100%}
+  .invoice-template-page .invoice-status-tabs{flex-wrap:wrap;overflow:visible;padding:0}
+  .invoice-template-page .invoice-table-wrap tbody tr:not(:has(td[colspan])){grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'invoice actions' 'client client' 'due status' 'amount amount';gap:10px 16px}
+  .invoice-table-wrap td[data-label="Invoice"]{grid-area:invoice}
+  .invoice-table-wrap td[data-label="Client"]{grid-area:client}
+  .invoice-table-wrap td[data-label="Due"]{grid-area:due}
+  .invoice-table-wrap td[data-label="Status"]{grid-area:status;min-width:88px}
+  .invoice-table-wrap td[data-label="Amount"]{grid-area:amount}
+  .invoice-table-wrap td[data-label="Actions"]{grid-area:actions;justify-self:end}
+  .invoice-table-wrap td[data-label="Actions"]::before,.clients-list-card td[data-label="Actions"]::before,.clients-list-card td[data-label="Client"]::before{display:none!important}
+  .invoice-template-page .invoice-table-wrap td>.btn.s.sm{min-height:38px;text-align:left;white-space:normal}
+  .clients-list-card tbody tr:not(:has(td[colspan])){position:relative;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:'identity identity' 'invoices billed' 'outstanding outstanding';gap:12px}
+  .clients-list-card td[data-label="Client"]{grid-area:identity;padding-right:48px!important}
+  .clients-list-card td[data-label="Invoices"]{grid-area:invoices}
+  .clients-list-card td[data-label="Billed"]{grid-area:billed;min-width:125px}
+  .clients-list-card td[data-label="Outstanding"]{grid-area:outstanding}
+  .clients-list-card td[data-label="Actions"]{position:absolute;right:16px;top:16px}
+  .clients-list-card .client-cell{align-items:flex-start;gap:10px}
+  .clients-list-card .client-cell .btn{min-height:0;padding:0;border:0;background:transparent;text-align:left;white-space:normal;line-height:1.35}
+  .clients-list-card .client-cell span:not(.client-avatar){overflow-wrap:anywhere}
+  .clients-list-card .client-first-invoice{max-width:100%;white-space:normal;text-align:left}
+  .platform-users-card tbody tr:not(:has(td[colspan])){position:relative;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px}
+  .platform-users-card td:nth-child(1){grid-column:1 / -1;align-self:center;padding-right:100px}
+  .platform-users-card td:nth-child(2){position:absolute;right:16px;top:24px}
+  .platform-users-card td:nth-child(3)::before{content:'Business limit';display:block;margin-bottom:5px;color:var(--mut);font-size:12px;font-weight:700}
+  .platform-users-card td:nth-child(4){align-self:end}
+  .platform-user-limit{min-width:0}
+  .platform-users-card tr:has(.platform-user-limit-editor) td:nth-child(3),.platform-users-card tr:has(.platform-user-limit-editor) td:nth-child(4){grid-column:1 / -1}
+  .platform-users-card tr:has(.platform-user-limit-editor) .platform-user-actions{justify-content:flex-start}
+  .platform-user-actions{justify-content:flex-end}
+  .settings-prototype-nav{flex-wrap:wrap;overflow:visible!important}
+  .settings-nav-group button{padding:0 10px!important}
+  .settings-prototype-page .settings-business-profile{flex:0 0 auto}
+}
+@media(max-width:380px){
+  .platform-users-card td:nth-child(4){grid-column:1 / -1}
+  .platform-user-actions{justify-content:flex-start}
+}
+
+.onboarding-checklist{margin:0 0 16px}.onboarding-checklist-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.onboarding-checklist-head h2{margin:0}.onboarding-checklist-head span,.onboarding-hint{color:var(--mut);font-size:13px}.onboarding-checklist-head>div:last-child{display:flex;gap:8px}.onboarding-checklist progress{width:100%;height:8px;margin:14px 0;accent-color:var(--pri)}.onboarding-checklist ul{display:grid;gap:8px;list-style:none;margin:0;padding:0}.onboarding-checklist li{display:flex;align-items:center;gap:10px}.onboarding-checklist li>span:first-child{color:var(--pri)}.onboarding-checklist li button,.onboarding-link{padding:0;border:0;background:none;color:var(--pri);font:inherit;text-align:left;cursor:pointer}.onboarding-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+.onboarding-preference{display:grid;gap:12px}.onboarding-preference h3,.onboarding-preference p{margin:0}.onboarding-help{position:fixed;z-index:60;right:16px;bottom:16px;width:min(360px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:0 16px 45px #0005}.onboarding-help-head{display:flex;align-items:center;justify-content:space-between}.onboarding-help h2,.onboarding-help p{margin:0 0 10px}.onboarding-help-tour{display:flex;justify-content:space-between;gap:12px;width:100%;padding:12px;border:0;border-radius:8px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}.onboarding-help-tour:hover{background:var(--pri2)}.onboarding-help-tour span{color:var(--mut);font-size:12px;white-space:nowrap}
+.onboarding-highlight{position:fixed;z-index:49;pointer-events:none;border:3px solid var(--pri);border-radius:12px;box-shadow:0 0 0 4px color-mix(in srgb,var(--pri) 25%,transparent)}.onboarding-popover{position:fixed;z-index:50;box-sizing:border-box;width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);box-shadow:0 18px 50px #0005}.onboarding-popover h2{margin:10px 0 6px;font-size:19px}.onboarding-popover p{margin:0 0 12px;line-height:1.45}.onboarding-popover-head,.onboarding-popover-actions,.onboarding-popover-actions>div{display:flex;align-items:center;justify-content:space-between;gap:8px}.onboarding-popover-head>button{min-width:40px;min-height:40px;border:0;background:transparent;color:var(--ink);font-size:24px;cursor:pointer}.onboarding-popover-actions{margin-top:14px}.onboarding-popover .onboarding-link{margin-top:12px;font-weight:700}.onboarding-popover .btn{min-height:42px}.onboarding-popover button:focus-visible,.onboarding-help button:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+@media(max-width:760px){.onboarding-help{bottom:calc(94px + env(safe-area-inset-bottom,0px));max-height:calc(100dvh - 110px)}.onboarding-checklist-head .btn{min-height:40px;padding:0 12px}.onboarding-popover{font-size:14px}}

@@ -6,9 +6,10 @@ import { formatMoney, renderPill } from '../modules/format.tsx';
 import { invoiceStatus, sum } from '../modules/selectors.ts';
 import { hdr } from '../ui/layout.tsx';
 import { intRow } from './integrations.tsx';
-import { openInvoice, send } from '../actions/invoices.ts';
+import { openInvoice, send, newInv } from '../actions/invoices.ts';
 import { viewClient } from '../actions/clients.ts';
 import { go } from '../ui/render.tsx';
+import { Checklist } from '../components/Onboarding.tsx';
 const escapeHtml = value => String(value ?? ''); // React escapes rendered text and attributes automatically.
 
 const localGreeting = () => {
@@ -39,11 +40,11 @@ const overviewSubtitle = () => {
 };
 export function overview() {
   const outstandingTotal = sum(invoice => ["Sent", "Overdue"].includes(invoiceStatus(invoice))),
-    renderKpi = (label, value, tab) => <button className="card kpi" onClick={event => {
+    renderKpi = (label, value, tab) => <button data-tour={label === 'Outstanding' ? 'overview-outstanding' : undefined} className="card kpi" onClick={event => {
       go('invoices', String(tab));
     }}><small>{label}</small><b>{value}</b></button>;
   const bad = state.invoices.filter(invoice => invoiceStatus(invoice) === "Overdue");
-  return <>{hdr("Overview", overviewSubtitle())}<><div className="grid k4">{renderKpi("Outstanding", formatMoney(outstandingTotal), "Sent")}{renderKpi("Paid", formatMoney(sum(invoice => invoice.s === "Paid")), "Paid")}{renderKpi("Overdue", formatMoney(sum(invoice => invoiceStatus(invoice) === "Overdue")), "Overdue")}{renderKpi("Total invoices", state.invoices.length, "All")}</div>
+  return <>{hdr("Overview", overviewSubtitle(), <button data-tour="overview-create-invoice" className="btn" onClick={() => newInv()}>+ New invoice</button>)}<Checklist /><><div className="grid k4" data-tour="overview-summary">{renderKpi("Outstanding", formatMoney(outstandingTotal), "Sent")}{renderKpi("Paid", formatMoney(sum(invoice => invoice.s === "Paid")), "Paid")}{renderKpi("Overdue", formatMoney(sum(invoice => invoiceStatus(invoice) === "Overdue")), "Overdue")}{renderKpi("Total invoices", state.invoices.length, "All")}</div>
 <div className="grid two" style={{
         "marginTop": "16px"
       }}><div className="grid">{bad.length ? <div className="card" style={{

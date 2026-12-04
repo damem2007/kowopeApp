@@ -17,6 +17,9 @@ const recurringCalendarDay = value => {
 }
 
 export async function bootKowope() {
+  state.onboarding = null
+  state.activeTour = null
+  state.onboardingSuppressAuto = false
   const authResponse = await fetch('/api/auth/status')
   // console.log(authResponse);
   const authStatus = await authResponse.json()
@@ -98,5 +101,9 @@ export async function bootKowope() {
     state.businessProfiles = state.businessProfiles?.length ? state.businessProfiles : [{ n: 'Your business', a: '', e: '', p: '' }]
     state.integrations = defaultIntegrations
   }
+  try {
+    const response = await fetch('/api/onboarding')
+    if (response.ok) state.onboarding = await response.json()
+  } catch { /* Onboarding is optional; a failure must not block the app. */ }
   render()
 }

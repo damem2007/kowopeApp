@@ -114,6 +114,10 @@ export async function initializeDatabase(
       if (!recurringSourceLinks) {
         throw new Error('PostgreSQL recurring source invoice links migration missing. Run scripts/apply-remote-recurring-source-links-pg.js.');
       }
+      const onboarding = await database.maybeOne('SELECT version FROM postgres_schema_migrations WHERE version = ?', [14]);
+      if (!onboarding) throw new Error('PostgreSQL onboarding migration missing. Run scripts/apply-remote-onboarding-pg.js.');
+      const onboardingControls = await database.maybeOne('SELECT version FROM postgres_schema_migrations WHERE version = ?', [15]);
+      if (!onboardingControls) throw new Error('PostgreSQL tour controls migration missing. Run scripts/apply-remote-onboarding-controls-pg.js.');
       return database;
     } catch (error) {
       await database.close();

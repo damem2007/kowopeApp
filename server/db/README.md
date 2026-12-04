@@ -28,7 +28,9 @@ which receives `legacyBackupDatabase` only on the SQLite runtime.
    then `node scripts/apply-remote-separate-void-email-templates-pg.js` for
    version 11, then `node scripts/apply-remote-business-profile-limits-pg.js`
    for version 12, and finally
-   `node scripts/apply-remote-recurring-source-links-pg.js` for version 13.
+   `node scripts/apply-remote-recurring-source-links-pg.js` for version 13,
+   `node scripts/apply-remote-onboarding-pg.js` for version 14, and
+   `node scripts/apply-remote-onboarding-controls-pg.js` for version 15.
 4. Set `DATABASE_CLIENT=postgres`. No local PostgreSQL service is necessary.
 
 ## Existing SQLite

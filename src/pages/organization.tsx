@@ -5,14 +5,16 @@ import { inviteOrganizationMember } from '../actions/auth.ts';
 import { render } from '../ui/render.tsx';
 export function organization() {
   const membershipRole = state.organization?.membership_role;
-  if (state.authUserRole !== 'owner' && membershipRole !== 'owner') return <>{hdr('Organization', 'An optional shared workspace for collaboration.')}<div className="card" style={{
+  const hasOrganization = Boolean(state.organization?.organization);
+  const addOrganization = <button className="btn" type="button" disabled={hasOrganization} title={hasOrganization ? 'You already belong to an organization.' : undefined} onClick={() => {
+    state.activeModal = 'organization';
+    render();
+  }}>+ Add Organization</button>;
+  if (!hasOrganization || (state.authUserRole !== 'owner' && membershipRole !== 'owner')) return <>{hdr('Organization', 'An optional shared workspace for collaboration.', addOrganization)}<div className="card" style={{
       "padding": "20px"
-    }}><h2>Your personal workspace</h2><p className="mut">Organizations are optional shared workspaces for collaboration. Your personal invoices, clients, business details, payments, and settings remain private.</p><button className="btn" onClick={event => {
-        state.activeModal = 'organization';
-        render();
-      }}>+ Create organization</button></div></>;
+    }}><h2>Your personal workspace</h2><p className="mut">Organizations are optional shared workspaces for collaboration. Your personal invoices, clients, business details, payments, and settings remain private.</p></div></>;
   const members = state.organization?.members || [];
-  return <>{hdr('Organization', 'Manage the people who can work in this shared workspace.')}<>
+  return <>{hdr('Organization', 'Manage the people who can work in this shared workspace.', addOrganization)}<>
     <div className="card">
       <h2>{state.organization?.organization?.name || 'Organization'}</h2>
       <p className="mut">Invite users who already have a verified Kowope account.</p>

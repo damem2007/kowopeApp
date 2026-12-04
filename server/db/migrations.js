@@ -994,6 +994,47 @@ const migrations = [
           )`)
     },
   },
+  {
+    version: 46,
+    description: 'Add account-scoped onboarding preferences and progress',
+    apply(db) {
+      db.exec(`CREATE TABLE IF NOT EXISTS onboarding_preferences (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        eligible INTEGER NOT NULL DEFAULT 0,
+        proactive_enabled INTEGER NOT NULL DEFAULT 1
+      )`)
+      db.exec(`CREATE TABLE IF NOT EXISTS onboarding_context (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        context_key TEXT NOT NULL,
+        checklist_dismissed INTEGER NOT NULL DEFAULT 0,
+        checklist_collapsed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, context_key)
+      )`)
+      db.exec(`CREATE TABLE IF NOT EXISTS onboarding_progress (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        context_key TEXT NOT NULL,
+        tour_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        current_step INTEGER NOT NULL DEFAULT 0,
+        finished_at TEXT,
+        PRIMARY KEY (user_id, context_key, tour_id)
+      )`)
+    },
+  },
+  {
+    version: 47,
+    description: 'Add platform guided tour controls',
+    apply(db) {
+      db.exec(`CREATE TABLE IF NOT EXISTS onboarding_platform_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 1,
+        first_login INTEGER NOT NULL DEFAULT 1, first_invoice INTEGER NOT NULL DEFAULT 1,
+        first_payment INTEGER NOT NULL DEFAULT 1, recurring INTEGER NOT NULL DEFAULT 1,
+        multi_currency INTEGER NOT NULL DEFAULT 1
+      )`)
+      db.exec('INSERT INTO onboarding_platform_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING')
+    },
+  },
 
 ]
 

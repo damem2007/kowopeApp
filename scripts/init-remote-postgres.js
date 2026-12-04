@@ -24,6 +24,9 @@ const migrationFiles = [
   '../server/db/042-voided-invoice-replacements.postgres.sql',
   '../server/db/043-separate-void-email-templates.postgres.sql',
   '../server/db/044-business-profile-limits.postgres.sql',
+  '../server/db/045-recurring-source-links.postgres.sql',
+  '../server/db/046-onboarding.postgres.sql',
+  '../server/db/047-onboarding-controls.postgres.sql',
 ].map(file => new URL(file, import.meta.url));
 
 let client;

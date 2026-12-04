@@ -10,6 +10,7 @@ import { changePassword, savePlatformUserManagement } from '../actions/auth.ts';
 import { saveEmailTemplate } from '../actions/emailTemplates.ts';
 import { clearSettingsDirty, discardSettingsChanges, markSettingsDirty } from '../modules/settingsChanges.ts';
 import { go, render, toast } from '../ui/render.tsx';
+import { OnboardingPreference, PlatformTourSettings } from '../components/Onboarding.tsx';
 
 const saveSettingsChanges = async () => {
   const kind = state.settingsDirtyKind;
@@ -40,13 +41,13 @@ function CurrenciesCard() {
     if (removed) setCurrencyToRemove(null);
   };
   return <>
-  <section className="card settings-content-card currency-settings-card">
+  <section data-tour="currency-list" className="card settings-content-card currency-settings-card">
     <div className="settings-content-heading">
       <div>
         <h2>Currencies</h2>
         <p>Choose from these on any invoice. The default is pre-selected on new invoices.</p>
       </div>
-      <button className="btn s" onClick={() => { state.activeModal = 'cur'; render(); }}>
+      <button data-tour="currency-add" className="btn s" onClick={() => { state.activeModal = 'cur'; render(); }}>
         + Add currency
       </button>
     </div>
@@ -93,12 +94,13 @@ function CurrenciesCard() {
 }
 export const curCard = () => <CurrenciesCard />;
 export const invoiceNumberingCard = () => <InvoiceNumberingCard />;
-type SettingsSection = 'businesses' | 'numbering' | 'currencies' | 'templates' | 'security' | 'backups';
+type SettingsSection = 'businesses' | 'numbering' | 'currencies' | 'templates' | 'security' | 'backups' | 'guided-tours';
 function SettingsPrototype({ businessCards, accountCard, policyCard, userCard, backupCard, backupNowCard }: Record<string, React.ReactNode>) {
   const owner = state.authUserRole === 'owner';
   const sections: { group: string; items: { id: SettingsSection; label: string; ownerOnly?: boolean; badge?: string }[] }[] = [
     { group: 'Business and invoicing', items: [{ id: 'businesses', label: 'Businesses' }, { id: 'numbering', label: 'Invoice numbering' }, { id: 'currencies', label: 'Currencies' }] },
     { group: 'Communication', items: [{ id: 'templates', label: 'Email templates', badge: owner ? 'Platform' : undefined }] },
+    { group: 'Platform', items: [{ id: 'guided-tours', label: 'Guided tours', ownerOnly: true, badge: 'Owner' }] },
     { group: 'Security and data', items: [{ id: 'security', label: 'Password and security' }, { id: 'backups', label: 'Backups', ownerOnly: true, badge: 'Owner' }] },
   ];
   const visibleItems = sections.flatMap(section => section.items).filter(item => !item.ownerOnly || owner);
@@ -125,15 +127,16 @@ function SettingsPrototype({ businessCards, accountCard, policyCard, userCard, b
     numbering: <React.Fragment key={state.settingsDiscardVersion}>{invoiceNumberingCard()}</React.Fragment>,
     currencies: curCard(),
     templates: <section key={state.settingsDiscardVersion} className="settings-single-column"><EmailTemplates embedded /></section>,
-    security: <div key={state.settingsDiscardVersion} className="settings-security-layout"><div className="settings-security-top">{accountCard}{policyCard}</div>{userCard}</div>,
+    security: <div key={state.settingsDiscardVersion} className="settings-security-layout"><div className="settings-security-top">{accountCard}{policyCard}</div>{userCard}<OnboardingPreference /></div>,
     backups: <section key={state.settingsDiscardVersion} className="card settings-backups-card">{backupNowCard}{backupCard}</section>,
+    'guided-tours': <PlatformTourSettings />,
   };
   return <div className="settings-page settings-prototype-page">
     <header className="settings-prototype-header">
       <h1>Settings</h1>
       <p>Your businesses, invoice defaults, email templates and account controls.</p>
     </header>
-    <nav className="settings-prototype-nav" aria-label="Settings sections">{sections.map(section =>
+    <nav className="settings-prototype-nav" aria-label="Settings sections">{sections.filter(section => section.items.some(item => !item.ownerOnly || owner)).map(section =>
       <section key={section.group} className="settings-nav-group">
         <h2>{section.group}</h2>
         {section.items.filter(item => !item.ownerOnly || owner).map(item =>

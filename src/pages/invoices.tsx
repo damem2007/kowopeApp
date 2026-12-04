@@ -77,7 +77,7 @@ const recurringTable = selectedClientIndex => {
     .filter(({ recurringService }) => selectedClientIndex < 0 || recurringService.c === selectedClientIndex);
   const recurringPagination = paginate(recurringRows, 'recurringInvoices');
   return <>
-    <div className="tbw">
+    <div data-tour="recurring-list" className="tbw">
         <table>
           <thead><tr><th>Client</th><th>Frequency</th><th>Next run</th><th>Status</th><th className="r">Amount</th><th /></tr></thead><tbody>
           {recurringRows.length ? recurringPagination.rows.map(({ recurringService, recurringIndex }) => {
@@ -262,7 +262,7 @@ export function invoices() {
       <div className="invoice-template-controls">
         <div className="invoice-view-switch" role="tablist" aria-label="Invoice view">
           <button type="button" role="tab" aria-selected={!recurringView} className={!recurringView ? 'on' : ''} onClick={selectInvoiceView}>Invoices ({scopedInvoices.length})</button>
-          <button type="button" role="tab" aria-selected={recurringView} className={recurringView ? 'on' : ''} onClick={selectRecurringView}>Recurring ({scopedRecurringServices.length})</button>
+          <button data-tour="recurring-entry" type="button" role="tab" aria-selected={recurringView} className={recurringView ? 'on' : ''} onClick={selectRecurringView}>Recurring ({scopedRecurringServices.length})</button>
         </div>
         <div className="invoice-filter-actions">
           <ClientPicker />

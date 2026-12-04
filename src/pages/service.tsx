@@ -47,7 +47,7 @@ export function service() {
       state.sv.d = event.currentTarget.value;
     }} />
     <label className="fl">Billed</label>
-    <select defaultValue={serviceState.f} onChange={event => {
+    <select data-tour="recurring-frequency" defaultValue={serviceState.f} onChange={event => {
       state.sv.f = event.currentTarget.value;
     }}>{frequencies.map(frequency => <option key={frequency} value={frequency}>{frequency}</option>)}</select></>;else if (serviceState.s === 1) stepContent = <><h2>Billing history</h2>
   <p className="mut">Already billed this client for this service? Record it once and it is kept as paid history.</p>
@@ -87,9 +87,9 @@ export function service() {
       render();
     }} /></> : <p className="mut" style={{
       "margin": "8px 0 0"
-    }}>Invoices continue until you pause or cancel this service.</p>}{renderToggle("ha", "Send each invoice automatically" + (isMail() ? "" : " (needs an email account)"), serviceState.auto, event => {
+    }}>Invoices continue until you pause or cancel this service.</p>}<div data-tour="recurring-delivery">{renderToggle("ha", "Send each invoice automatically" + (isMail() ? "" : " (needs an email account)"), serviceState.auto, event => {
       state.sv.auto = event.currentTarget.checked ? 1 : 0;
-    })}{hasPriceChange ? renderToggle("hn", "Add a price-change note to the first new invoice", serviceState.note, event => {
+    })}</div>{hasPriceChange ? renderToggle("hn", "Add a price-change note to the first new invoice", serviceState.note, event => {
       state.sv.note = event.currentTarget.checked ? 1 : 0;
     }) : ""}</>;else stepContent = <><h2>Review</h2><p className="mut" style={{
       "margin": "6px 0 10px"

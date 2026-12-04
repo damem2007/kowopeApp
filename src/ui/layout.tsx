@@ -5,6 +5,7 @@ import { invoiceStatus } from '../modules/selectors.ts';
 import { logoutAccount } from '../actions/auth.ts';
 import { newInv } from '../actions/invoices.ts';
 import { go, render, toast } from './render.tsx';
+import { anyTourAvailable } from '../modules/onboarding.ts';
 const navigation = [{
   route: 'overview',
   label: 'Overview',
@@ -111,7 +112,7 @@ const mobileMenuMarkup = () => {
               setTheme('light');
             }} className={theme === 'light' ? 'selected' : ''}>Light</button><button type="button" onClick={event => {
               setTheme('dark');
-            }} className={theme === 'dark' ? 'selected' : ''}>Dark</button></div></div><button className="drawer-row" type="button" onClick={event => {
+            }} className={theme === 'dark' ? 'selected' : ''}>Dark</button></div></div>{anyTourAvailable(state.onboarding) && <button className="drawer-row" type="button" onClick={() => { state.mobileMenuOpen = false; state.onboardingHelpOpen = true; render(); }}><span className="drawer-row-icon">?</span><span>Guided tours</span><span className="drawer-chevron" aria-hidden="true">›</span></button>}<button className="drawer-row" type="button" onClick={event => {
           closeMobileMenu();
           toast('Help and support is coming soon.');
         }}><span className="drawer-row-icon">?</span><span>Help and support</span><span className="drawer-chevron" aria-hidden="true">›</span></button></div><div className="mobile-drawer-actions"><button className="ghost danger-action" type="button" onClick={event => {
@@ -128,7 +129,7 @@ export function shell(pageContent) {
         toggleMobileMenu();
       }} aria-label="Open menu" aria-expanded={state.mobileMenuOpen}>☰</button></div></header>;
   const mobileTabs = <nav className="mobile-tabs" aria-label="Primary navigation">{primaryItems.map(item => navigationLink(item, overdueCount))}</nav>;
-  return <div className="app">{mobileHeader}<aside>{logoMarkup()}<nav>{items.map(item => navigationLink(item, overdueCount))}</nav><div className="sp" /><button className="ghost" onClick={event => {
+  return <div className="app">{mobileHeader}<aside>{logoMarkup()}<nav>{items.map(item => navigationLink(item, overdueCount))}</nav><div className="sp" />{anyTourAvailable(state.onboarding) && <button className="ghost" onClick={() => { state.onboardingHelpOpen = true; render(); }}>Guided tours</button>}<button className="ghost" onClick={event => {
         toggleTheme();
       }}>Toggle dark mode</button><button className="ghost" onClick={event => {
         logoutAccount();

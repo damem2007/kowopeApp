@@ -167,6 +167,7 @@ export const removeInvoiceLogo = () => {
 }
 
 export function newInv(clientIndex?) {
+  state.onboardingInvoiceIntent = true
   const savedDraft = clientIndex === undefined ? recoveredDraft() : null
   state.invoiceEditor = savedDraft ? { ...sample(), ...savedDraft, lineItems: savedDraft.lineItems } : sample()
   if (clientIndex !== undefined) state.invoiceEditor.clientIndex = String(clientIndex)
@@ -177,6 +178,7 @@ export function newInv(clientIndex?) {
 }
 
 export const editDraft = async id => {
+  state.onboardingInvoiceIntent = false
   stopDraftAutosave()
   const summary = state.invoices.find(invoice => invoice.id === id)
   if (!summary || summary.s !== 'Draft') return toast('Only draft invoices can be edited.')

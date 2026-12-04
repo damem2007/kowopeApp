@@ -23,6 +23,7 @@ import { runScheduledBackup, runManualBusinessBackup } from './services/backup.j
 import { accessibleScopeClause, accessibleScopeParameters } from './services/access-scope.js';
 import { buildReceivablesReport } from './services/reporting.js';
 import { calculateInvoiceSnapshot } from './services/invoice-discounts.js';
+import { readOnboarding, updateOnboardingPreferences, saveTourProgress, readPlatformTours, updatePlatformTours } from './services/onboarding.js';
 import { decryptFields, decryptValue, encryptValue, businessFields, invoiceFields, clientFields } from './security/crypto.js';
 dotenv.config();
 const app = express();
@@ -367,6 +368,7 @@ app.post('/api/auth/signup', async (req, res) => {
         // not leave an unusable user row that blocks first-owner setup or retries.
         await db.transaction(async () => {
             await db.prepare('INSERT INTO users (id, email, password_hash, role, email_verified_at) VALUES (?, ?, ?, ?, ?)').run(createdUserId, email, hashPassword(password), firstOwner ? 'owner' : 'user', emailVerifiedAt);
+            await db.prepare('INSERT INTO onboarding_preferences (user_id, eligible, proactive_enabled) VALUES (?, 1, 1)').run(createdUserId);
             await ensureUserEmailTemplates(createdUserId);
             if (firstOwner) {
                 await db.prepare('UPDATE business_profile SET user_id = ? WHERE id = 1 AND user_id IS NULL').run(createdUserId);
@@ -430,6 +432,20 @@ app.post('/api/auth/resend-verification', async (req, res) => {
 });
 app.get('/api/platform/users', requireOwner, async (_req, res) => {
     res.json(await db.prepare("SELECT id, email, role, email_verified_at, suspended_at, max_business_profiles_override FROM users WHERE role != 'owner' ORDER BY email").all());
+});
+app.get('/api/onboarding', requireAuthenticated, async (req, res) => res.json(await readOnboarding(db, req.user, getScopedBusinessProfiles)));
+app.get('/api/platform/onboarding', requireOwner, async (_req, res) => res.json(await readPlatformTours(db)));
+app.patch('/api/platform/onboarding', requireOwner, async (req, res) => {
+    try { res.json(await updatePlatformTours(db, req.body)); }
+    catch (error) { if (error instanceof TypeError) return res.status(400).json({ error: error.message }); throw error; }
+});
+app.patch('/api/onboarding/preferences', requireAuthenticated, async (req, res) => {
+    try { await updateOnboardingPreferences(db, req.user, req.body); res.json({ ok: true }); }
+    catch (error) { if (error instanceof TypeError) return res.status(400).json({ error: error.message }); throw error; }
+});
+app.put('/api/onboarding/tours/:tourId', requireAuthenticated, async (req, res) => {
+    try { await saveTourProgress(db, req.user, req.params.tourId, req.body); res.json({ ok: true }); }
+    catch (error) { if (error instanceof TypeError) return res.status(400).json({ error: error.message }); if (error.status === 403) return res.status(403).json({ error: error.message }); throw error; }
 });
 app.get('/api/organization', requireAuthenticated, async (req, res) => {
     if (!req.user.organization_id)

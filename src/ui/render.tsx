@@ -29,6 +29,7 @@ const resetTransientNavigationState = () => {
   state.openEllipsisMenu = null;
   state.openMenuIndex = 0;
   state.invoiceEditor = null;
+  state.onboardingInvoiceIntent = false;
   state.mobileMenuOpen = false;
 };
 

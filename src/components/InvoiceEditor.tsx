@@ -41,13 +41,13 @@ export function InvoiceEditor() {
       <div className="invoice-editor-actions">
         <button className="btn s sm" onClick={() => go('invoices')}>← Back</button>
         <div className="row">
-          <button className="btn s" onClick={() => {
+          <button data-tour="invoice-preview" className="btn s" onClick={() => {
           state.currentRoute = 'preview';
           render();
           window.scrollTo?.(0, 0);
         }}>Preview</button>
           <span className="mut" role="status" aria-live="polite">{appState.invoiceAutosaveStatus}</span>
-          <button className="btn s" onClick={() => save('draft')}>Save draft</button>
+          <button data-tour="invoice-save" className="btn s" onClick={() => save('draft')}>Save draft</button>
           <details><summary className="btn">Save &amp; send ▾</summary>
             <div className="menu">
               <button onClick={() => save('send')}>Save &amp; send</button>
@@ -87,7 +87,7 @@ export function InvoiceEditor() {
             render();
           }}>+ Add business</button>
           </div>
-          <div>
+          <div data-tour="invoice-client">
             <label className="fl">Bill to</label>
             <select value={invoice.clientIndex} onChange={event => update({
             clientIndex: event.target.value
@@ -114,7 +114,7 @@ export function InvoiceEditor() {
             </div>
           </div>
         </div>
-        <div className="invoice-lines">
+        <div className="invoice-lines" data-tour="invoice-items">
           <div className="invoice-lines-head"><span>Description</span><span>Qty</span><span>Price</span><span className="r">Amount</span><span></span></div>
           {invoice.lineItems.map((line: any, index: number) => <div className="invoice-line" key={index}>
             <input aria-label={`Description for line ${index + 1}`} placeholder="What did you deliver?" value={line.description} onChange={event => updateItem(index, {
@@ -140,10 +140,10 @@ export function InvoiceEditor() {
         queueInvoiceDraftAutosave();
         render();
       }}>+ Add line item</button>
-        <div className="invoice-bottom-grid">
+        <div className="invoice-bottom-grid" data-tour="invoice-configuration">
           <div className="invoice-fields">
             <label className="fl">Currency</label>
-            <select value={invoice.currency} onChange={event => update({
+            <select data-tour="invoice-currency" value={invoice.currency} onChange={event => update({
             currency: event.target.value
           })}>
               {Object.keys(currencySigns).map((code: string) => <option key={code} value={code}>{code} ({(currencySigns as Record<string, string>)[code]})</option>)}
