@@ -24,6 +24,7 @@ import { accessibleScopeClause, accessibleScopeParameters } from './services/acc
 import { buildReceivablesReport } from './services/reporting.js';
 import { calculateInvoiceSnapshot } from './services/invoice-discounts.js';
 import { readOnboarding, updateOnboardingPreferences, saveTourProgress, readPlatformTours, updatePlatformTours } from './services/onboarding.js';
+import { platformEmailSender } from './services/platform-email-sender.js';
 import { decryptFields, decryptValue, encryptValue, businessFields, invoiceFields, clientFields } from './security/crypto.js';
 dotenv.config();
 const app = express();
@@ -331,9 +332,10 @@ async function sendVerificationEmail(email, verificationUrl) {
     const senderEmail = mailjetConfig.senderEmail || process.env.INVOICE_FROM || process.env.SMTP_USER;
     if (!senderEmail)
         throw new Error('Verification email is not configured. Connect Mailjet or set INVOICE_FROM and SMTP credentials.');
+    const platformSender = platformEmailSender(template.template_key, mailjetConfig, senderEmail);
     if (mailjetKey && mailjetSecret) {
         const authorization = Buffer.from(`${mailjetKey}:${mailjetSecret}`).toString('base64');
-        const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: senderEmail, Name: mailjetConfig.fromName || mailjetConfig.senderName || senderEmail }, To: [{ Email: email }], Subject: subject, TextPart: message }] }) });
+        const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: platformSender.address, Name: platformSender.name }, To: [{ Email: email }], Subject: subject, TextPart: message }] }) });
         if (!response.ok)
             throw new Error(`Mailjet rejected the verification email (${response.status}).`);
         return;
@@ -341,7 +343,8 @@ async function sendVerificationEmail(email, verificationUrl) {
     if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS)
         throw new Error('Verification email is not configured. Set Mailjet credentials or SMTP_HOST, SMTP_USER, and SMTP_PASS.');
     const transporter = nodemailer.createTransport({ host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587), secure: process.env.SMTP_SECURE === 'true', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
-    await transporter.sendMail({ from: process.env.INVOICE_FROM || process.env.SMTP_USER, to: email, subject, text: message });
+    const smtpSender = platformEmailSender(template.template_key, mailjetConfig, process.env.INVOICE_FROM || process.env.SMTP_USER);
+    await transporter.sendMail({ from: smtpSender, to: email, subject, text: message });
 }
 async function createAndSendVerification(user, request) {
     const rawToken = crypto.randomBytes(32).toString('hex');
@@ -580,13 +583,15 @@ app.post('/api/auth/forgot-password', async (req, res) => {
         const message = renderEmailTemplate(template.body, templateValues);
         if (integration?.provider === 'mailjet' && config.apiKey && config.secretKey) {
             const authorization = Buffer.from(`${config.apiKey}:${config.secretKey}`).toString('base64');
-            const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: config.senderEmail || business.email, Name: renderEmailTemplate(config.fromName || config.senderName || '', { business_name: business.name || '' }) || business.name || config.senderEmail || business.email }, To: [{ Email: user.email }], Subject: subject, TextPart: message }] }) });
+            const platformSender = platformEmailSender(template.template_key, config, config.senderEmail || business.email);
+            const response = await fetch('https://api.mailjet.com/v3.1/send', { method: 'POST', headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ Messages: [{ From: { Email: platformSender.address, Name: platformSender.name }, To: [{ Email: user.email }], Subject: subject, TextPart: message }] }) });
             if (!response.ok)
                 throw new Error('Mail provider rejected the reset email.');
         }
         else {
             const transporter = nodemailer.createTransport({ host: config.host || process.env.SMTP_HOST, port: Number(config.port || process.env.SMTP_PORT || 587), secure: config.secure ?? process.env.SMTP_SECURE === 'true', auth: { user: config.emailAddress || process.env.SMTP_USER, pass: config.smtpPassword || process.env.SMTP_PASS } });
-            await transporter.sendMail({ from: process.env.INVOICE_FROM || config.emailAddress || process.env.SMTP_USER, to: user.email, subject, text: message });
+            const platformSender = platformEmailSender(template.template_key, config, process.env.INVOICE_FROM || config.emailAddress || process.env.SMTP_USER);
+            await transporter.sendMail({ from: platformSender, to: user.email, subject, text: message });
         }
         return res.json(genericResponse);
     }
