@@ -38,7 +38,7 @@ export function voidInvoiceModal() {
       ? 'The sent invoice will be voided. A corrected draft with a new invoice number will open for you to review and send.'
       : 'This sent invoice will be voided permanently without a replacement. The client will receive a void notice and the invoice will be reported separately.'}</p>
     <label className="fl" htmlFor="void-invoice-reason">Reason for voiding</label>
-    <textarea id="void-invoice-reason" value="" placeholder={reasonPlaceholder} maxLength={1000} autoFocus onChange={event => setReason(event.currentTarget.value)} />
+    <textarea id="void-invoice-reason" value={reason} placeholder={reasonPlaceholder} maxLength={1000} autoFocus onChange={event => setReason(event.currentTarget.value)} />
     <p className="mut invoice-lifecycle-hint">This reason is included in the client notice.</p>
     <div className="row b invoice-lifecycle-actions">
       <button className="btn s" type="button" disabled={busy} onClick={closeModal}>Keep invoice</button>
