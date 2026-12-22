@@ -21,7 +21,7 @@ import {
 import { startBackupService } from './services/backup.js';
 import { runScheduledBackup, runManualBusinessBackup } from './services/backup.js';
 import { accessibleScopeClause, accessibleScopeParameters } from './services/access-scope.js';
-import { buildReceivablesReport } from './services/reporting.js';
+import { buildReceivablesReport, listVoidedInvoices, listRecurringForecast, listReceivableInvoices, listReportPayments } from './services/reporting.js';
 import { calculateInvoiceSnapshot } from './services/invoice-discounts.js';
 import { readOnboarding, updateOnboardingPreferences, saveTourProgress, readPlatformTours, updatePlatformTours } from './services/onboarding.js';
 import { platformEmailSender } from './services/platform-email-sender.js';
@@ -1186,6 +1186,10 @@ app.delete("/api/clients/:id", async (req, res) => {
 });
 const reportDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : new Date().toISOString().slice(0, 10);
 const reportStartDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : `${new Date().toISOString().slice(0, 7)}-01`;
+const isValidReportDate = value => {
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
 
 // This is a receivables report, derived from invoices and payments. It remains
 // deliberately separate from future ledger-grade financial statements.
@@ -1193,63 +1197,21 @@ app.get('/api/reports/receivables', async (req, res) => {
     const asOfDate = reportDate(req.query.asOf);
     const fromDate = reportStartDate(req.query.from);
     const toDate = reportDate(req.query.to || asOfDate);
-    if (fromDate > toDate || toDate > asOfDate) return res.status(400).json({ error: 'Choose a valid reporting range ending on or before the as-of date.' });
+    if (![fromDate, toDate, asOfDate].every(isValidReportDate) || fromDate > toDate || toDate > asOfDate) return res.status(400).json({ error: 'Choose a valid reporting range ending on or before the as-of date.' });
+    const timeZone = String(req.query.timeZone || 'UTC');
+    try { new Intl.DateTimeFormat('en-CA', { timeZone }); }
+    catch { return res.status(400).json({ error: 'Choose a valid report time zone.' }); }
     const platformScope = req.query.scope === 'platform';
     if (platformScope && req.user.role !== 'owner') return res.status(403).json({ error: 'Platform reporting requires owner access.' });
     const businessProfileId = req.query.businessProfileId ? Number(req.query.businessProfileId) : null;
     const clientId = String(req.query.clientId || '');
     const invoiceScope = platformScope ? '1 = 1' : accessibleScopeClause('i');
     const invoiceScopeParameters = platformScope ? [] : accessibleScopeParameters(req.user);
-    const invoiceFilters = ['COALESCE(DATE(i.issue_date), DATE(i.created_at)) <= DATE(?)', "(i.status NOT IN ('Draft', 'Voided') OR COALESCE(i.is_past, 0) = 1)"];
-    const invoiceParameters = [...invoiceScopeParameters, asOfDate];
-    if (businessProfileId) { invoiceFilters.push('i.business_profile_id = ?'); invoiceParameters.push(businessProfileId); }
-    if (clientId) { invoiceFilters.push('i.client_id = ?'); invoiceParameters.push(clientId); }
-    const invoices = await db.prepare(`
-        SELECT i.id, i.number, i.client_id, i.amount, i.currency, i.status, i.due_date, i.issue_date,
-               i.created_at, i.business_profile_id, c.name AS client_name, b.name AS business_name,
-               COALESCE(SUM(CASE WHEN DATE(p.date) <= DATE(?) THEN p.amount ELSE 0 END), 0) AS collected_to_date
-        FROM invoices i
-        LEFT JOIN clients c ON c.id = i.client_id
-        LEFT JOIN business_profile b ON b.id = i.business_profile_id
-        LEFT JOIN payments p ON p.invoice_id = i.id
-        WHERE ${invoiceScope} AND ${invoiceFilters.join(' AND ')}
-        GROUP BY i.id, i.number, i.client_id, i.amount, i.currency, i.status, i.due_date, i.issue_date,
-                 i.created_at, i.business_profile_id, c.name, b.name
-        ORDER BY COALESCE(DATE(i.issue_date), DATE(i.created_at)) DESC
-    `).all(asOfDate, ...invoiceParameters);
+    const invoices = await listReceivableInvoices(db, { invoiceScope, invoiceScopeParameters, asOfDate, businessProfileId, clientId });
     const paymentScope = platformScope ? '1 = 1' : accessibleScopeClause('p');
     const paymentScopeParameters = platformScope ? [] : accessibleScopeParameters(req.user);
-    const paymentFilters = ['DATE(p.date) <= DATE(?)'];
-    const paymentParameters = [...paymentScopeParameters, asOfDate];
-    if (businessProfileId) { paymentFilters.push('i.business_profile_id = ?'); paymentParameters.push(businessProfileId); }
-    if (clientId) { paymentFilters.push('p.client_id = ?'); paymentParameters.push(clientId); }
-    const payments = await db.prepare(`
-        SELECT p.id, p.invoice_id, p.client_id, p.date, p.method, p.source, p.amount,
-               i.number AS invoice_number, i.currency, c.name AS client_name
-        FROM payments p JOIN invoices i ON i.id = p.invoice_id
-        LEFT JOIN clients c ON c.id = p.client_id
-        WHERE ${paymentScope} AND ${paymentFilters.join(' AND ')}
-        ORDER BY p.date DESC, p.id DESC
-    `).all(...paymentParameters);
-    const voidedInvoiceFilters = [
-        "i.status = 'Voided'",
-        'i.voided_at IS NOT NULL',
-        'DATE(i.voided_at) >= DATE(?)',
-        'DATE(i.voided_at) <= DATE(?)',
-    ];
-    const voidedInvoiceParameters = [...invoiceScopeParameters, fromDate, toDate];
-    if (businessProfileId) { voidedInvoiceFilters.push('i.business_profile_id = ?'); voidedInvoiceParameters.push(businessProfileId); }
-    if (clientId) { voidedInvoiceFilters.push('i.client_id = ?'); voidedInvoiceParameters.push(clientId); }
-    const voidedInvoices = await db.prepare(`
-        SELECT i.id, i.number, i.client_id, i.amount, i.currency, i.due_date, i.voided_at,
-               i.void_reason, i.replaces_invoice_id, i.business_profile_id,
-               c.name AS client_name, b.name AS business_name
-        FROM invoices i
-        LEFT JOIN clients c ON c.id = i.client_id
-        LEFT JOIN business_profile b ON b.id = i.business_profile_id
-        WHERE ${invoiceScope} AND ${voidedInvoiceFilters.join(' AND ')}
-        ORDER BY i.voided_at DESC, i.created_at DESC
-    `).all(...voidedInvoiceParameters);
+    const payments = await listReportPayments(db, { paymentScope, paymentScopeParameters, asOfDate, businessProfileId, clientId });
+    const voidedInvoices = await listVoidedInvoices(db, { invoiceScope, invoiceScopeParameters, fromDate, toDate, businessProfileId, clientId, timeZone });
     const profiles = platformScope
         ? await db.prepare('SELECT id, name FROM business_profile ORDER BY id').all()
         : await getScopedBusinessProfiles(req.user);
@@ -1259,13 +1221,10 @@ app.get('/api/reports/receivables', async (req, res) => {
     const report = buildReceivablesReport({
         invoices: invoices.map(invoice => ({ ...invoice, client_name: decryptValue(invoice.client_name || ''), business_name: decryptValue(invoice.business_name || '') })),
         payments: payments.map(payment => ({ ...payment, client_name: decryptValue(payment.client_name || '') })),
-        asOfDate, fromDate, toDate,
+        asOfDate, fromDate, toDate, timeZone,
     });
     const recurringScope = platformScope ? '1 = 1' : accessibleScopeClause('s');
-    const recurring = await db.prepare(`SELECT s.id, s.frequency, s.currency_code, s.next_run_at, s.end_at, s.status, p.amount, c.name AS client_name, s.description
-        FROM recurring_schedules s LEFT JOIN clients c ON c.id = s.client_id
-        LEFT JOIN schedule_price_history p ON p.schedule_id = s.id AND p.id = (SELECT id FROM schedule_price_history WHERE schedule_id = s.id ORDER BY effective_from DESC, id DESC LIMIT 1)
-        WHERE ${recurringScope} ORDER BY s.next_run_at`).all(...(platformScope ? [] : accessibleScopeParameters(req.user)));
+    const recurring = await listRecurringForecast(db, { recurringScope, recurringScopeParameters: platformScope ? [] : accessibleScopeParameters(req.user), businessProfileId, clientId });
     const platform = platformScope ? {
         users: Number((await db.prepare('SELECT COUNT(*) AS count FROM users').get()).count || 0),
         organizations: Number((await db.prepare('SELECT COUNT(*) AS count FROM organizations').get()).count || 0),

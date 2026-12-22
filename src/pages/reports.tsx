@@ -7,6 +7,7 @@ import { render, toast } from '../ui/render.tsx';
 import { openInvoice } from '../actions/invoices.ts';
 import { viewClient } from '../actions/clients.ts';
 import { SearchPicker } from '../components/SearchPicker.tsx';
+import { buildReportCsv, type ReportCsvKind } from '../modules/reportCsv.ts';
 
 const localDate = () => {
   const date = new Date();
@@ -27,7 +28,7 @@ export const loadReceivablesReport = async () => {
   state.reportsLoading = true;
   render();
   try {
-    const query = new URLSearchParams({ from: filters.fromDate, to: filters.toDate, asOf: filters.asOfDate, scope: filters.scope });
+    const query = new URLSearchParams({ from: filters.fromDate, to: filters.toDate, asOf: filters.asOfDate, scope: filters.scope, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
     if (filters.businessProfileId) query.set('businessProfileId', filters.businessProfileId);
     if (filters.clientId) query.set('clientId', filters.clientId);
     const response = await fetch(`/api/reports/receivables?${query}`);
@@ -45,23 +46,29 @@ export const loadReceivablesReport = async () => {
   }
 };
 
-const csvCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-export const exportReceivablesCsv = () => {
+const exportReportCsv = (kind: ReportCsvKind) => {
   const report = state.receivablesReport;
-  if (!report?.invoices?.length) return toast('Run a report with invoice data before exporting.');
-  const headers = ['Invoice', 'Issue date', 'Due date', 'Business', 'Client', 'Currency', 'Invoiced', 'Collected as of date', 'Outstanding', 'Status'];
-  const rows = report.invoices.map((invoice: any) => [invoice.number, invoice.issue_date || invoice.created_at, invoice.due_date, invoice.business_name, invoice.client_name, invoice.currency, invoice.amount, invoice.collectedToDate, invoice.outstanding, invoice.status]);
-  const blob = new Blob([[headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+  const csv = buildReportCsv(report, kind);
+  if (!csv) return toast(`No ${kind === 'voided' ? 'voided invoices' : kind} to export for this report.`);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = `kowope-receivables-${report.filters.asOfDate}.csv`;
+  const label = kind === 'invoices' ? 'receivables' : kind === 'voided' ? 'voided-invoices' : 'payments';
+  link.download = `kowope-${label}-${report.filters.asOfDate}.csv`;
   link.click();
   URL.revokeObjectURL(link.href);
 };
+export const exportReceivablesCsv = () => exportReportCsv('invoices');
 
 const currencyAmount = (amount: number, currency: string) => formatMoney(amount, currency);
-const agingColumns = ['current', 'days1To30', 'days31To60', 'days61To90', 'daysOver90'] as const;
-const agingLabels: Record<(typeof agingColumns)[number], string> = { current: 'Current', days1To30: '1–30', days31To60: '31–60', days61To90: '61–90', daysOver90: '90+' };
+const formatDueDate = (value: unknown) => {
+  const day = value instanceof Date ? (Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : '') : String(value || '').slice(0, 10);
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day
+    ? formatDate(day) : 'Date unavailable';
+};
+const agingColumns = ['current', 'undated', 'days1To30', 'days31To60', 'days61To90', 'daysOver90'] as const;
+const agingLabels: Record<(typeof agingColumns)[number], string> = { current: 'Current', undated: 'Due date unavailable', days1To30: '1–30', days31To60: '31–60', days61To90: '61–90', daysOver90: '90+' };
 const voidedInvoicesByCurrency = (invoices: any[] = []) => invoices.reduce((groups: Record<string, any[]>, invoice: any) => {
   const currency = invoice.currency || 'USD';
   (groups[currency] ||= []).push(invoice);
@@ -71,9 +78,9 @@ const voidedInvoicesByCurrency = (invoices: any[] = []) => invoices.reduce((grou
 export function reports() {
   const filters = reportFilters();
   const report = state.receivablesReport;
-  useEffect(() => { if (!state.receivablesReport && !state.reportsLoading) void loadReceivablesReport(); }, []);
+  useEffect(() => { void loadReceivablesReport(); }, []);
   const options = report?.filterOptions || { profiles: state.businessProfiles || [], clients: [] };
-  return <>{hdr('Reports', 'Receivables, collections and recurring forecast. Amounts always remain in their transaction currency.', <div className="row"><button className="btn s" type="button" onClick={exportReceivablesCsv}>Export CSV</button><button className="btn" type="button" onClick={() => void loadReceivablesReport()} disabled={state.reportsLoading}>{state.reportsLoading ? 'Loading…' : 'Run report'}</button></div>)}
+  return <>{hdr('Reports', 'Receivables, collections and recurring forecast. Amounts always remain in their transaction currency.', <div className="row report-header-actions"><button className="btn s" type="button" onClick={exportReceivablesCsv}>Export invoice CSV</button><button className="btn" type="button" onClick={() => void loadReceivablesReport()} disabled={state.reportsLoading}>{state.reportsLoading ? 'Loading…' : 'Run report'}</button></div>)}
     <section className="card report-filters">
       <div>
         <label htmlFor="report-from">From</label>
@@ -120,22 +127,25 @@ export function reports() {
     }
     {!report && !state.reportsLoading && 
     <div className="card mut">No report data is available yet.</div>}
+    {report?.warnings?.length > 0 && <div className="card report-section" role="status"><h2>Report history notes</h2><ul>{report.warnings.map((warning: string) => <li key={warning}>{warning}</li>)}</ul></div>}
     {report?.currencies?.map((summary: any) => 
     <section className="report-section" key={summary.currency}>
       <h2>{summary.currency} receivables</h2>
       <div className="grid k4"><div className="card kpi"><small>Invoiced in period</small><b>{currencyAmount(summary.invoiced, summary.currency)}</b></div><div className="card kpi"><small>Collected in period</small><b>{currencyAmount(summary.collected, summary.currency)}</b></div><div className="card kpi"><small>Outstanding</small><b>{currencyAmount(summary.outstanding, summary.currency)}</b></div><div className="card kpi"><small>Overdue</small><b>{currencyAmount(summary.overdue, summary.currency)}</b></div></div>
-      <div className="grid two report-detail-grid"><div className="card tbw"><h3>Accounts receivable aging</h3><table><thead><tr><th>Client</th>{agingColumns.map(column => <th className="r" key={column}>{agingLabels[column]}</th>)}<th className="r">Total</th></tr></thead><tbody>{summary.clients.length ? summary.clients.map((client: any) => <tr key={client.id}><td>{state.clientIds.includes(client.id) ? <button className="btn s sm" onClick={() => viewClient(client.id)}>{client.name}</button> : client.name}</td>{agingColumns.map(column => <td className="r" key={column}>{currencyAmount(client.aging[column], summary.currency)}</td>)}<td className="r"><b>{currencyAmount(client.outstanding, summary.currency)}</b></td></tr>) : <tr><td colSpan={7} className="mut">No open receivables.</td></tr>}</tbody></table></div>
+      <div className="grid two report-detail-grid"><div className="card tbw"><h3>Accounts receivable aging</h3><p className="mut">Balances as of the selected date include older invoices, regardless of the reporting period.</p><table><thead><tr><th>Client</th>{agingColumns.map(column => <th className="r" key={column}>{agingLabels[column]}</th>)}<th className="r">Total</th></tr></thead><tbody>{summary.clients.length ? summary.clients.map((client: any) => <tr key={client.id}><td>{state.clientIds.includes(client.id) ? <button className="btn s sm" onClick={() => viewClient(client.id)}>{client.name}</button> : client.name}</td>{agingColumns.map(column => <td className="r" key={column}>{currencyAmount(client.aging[column], summary.currency)}</td>)}<td className="r"><b>{currencyAmount(client.outstanding, summary.currency)}</b></td></tr>) : <tr><td colSpan={8} className="mut">No open receivables.</td></tr>}</tbody></table></div>
       <div className="card tbw"><h3>Sales & collections</h3><table><thead><tr><th>Month</th><th className="r">Invoiced</th><th className="r">Collected</th></tr></thead><tbody>{summary.monthly.length ? summary.monthly.map((month: any) => <tr key={month.month}><td>{month.month}</td><td className="r">{currencyAmount(month.invoiced, summary.currency)}</td><td className="r">{currencyAmount(month.collected, summary.currency)}</td></tr>) : <tr><td colSpan={3} className="mut">No activity in this period.</td></tr>}</tbody></table></div></div>
     </section>)}
+    {report?.overpayments?.length > 0 && <section className="card tbw report-section"><h2>Invoice overpayments</h2><p className="mut">Payments recorded above the invoice amount as of the selected date. Refunds or credits are not tracked here.</p><table><thead><tr><th>Invoice</th><th>Client</th><th>Currency</th><th className="r">Invoiced</th><th className="r">Collected</th><th className="r">Overpaid</th></tr></thead><tbody>{report.overpayments.map((invoice: any) => <tr key={invoice.id}><td>{state.invoices.some((candidate: any) => candidate.id === invoice.id) ? <button className="btn s sm" onClick={() => openInvoice(String(invoice.id))}>{invoice.number}</button> : invoice.number}</td><td>{invoice.client_name || '—'}</td><td>{invoice.currency}</td><td className="r">{currencyAmount(invoice.amount, invoice.currency)}</td><td className="r">{currencyAmount(invoice.collectedToDate, invoice.currency)}</td><td className="r">{currencyAmount(invoice.overpaid, invoice.currency)}</td></tr>)}</tbody></table></section>}
     {report && <section className="card tbw report-section">
       <h2>Voided invoices</h2>
-      <p className="mut">Voided invoices are retained for audit purposes and are excluded from receivables and future financial statements.</p>
+      <button className="btn s sm" type="button" onClick={() => exportReportCsv('voided')}>Export voided invoices CSV</button>
+      <p className="mut">Invoices voided within the selected date range are listed here for audit purposes. Invoices without a recorded void date are also listed. Voided invoices are excluded from receivables on and after their void date.</p>
       {Object.entries(voidedInvoicesByCurrency(report.voidedInvoices)).length ? Object.entries(voidedInvoicesByCurrency(report.voidedInvoices)).map(([currency, voidedInvoices]: [string, any[]]) => <div key={currency} className="report-voided-currency">
         <h3>{currency}</h3>
         <table><thead><tr><th>Invoice</th><th>Voided on</th><th>Client</th><th>Business</th><th>Reason</th><th className="r">Amount</th></tr></thead>
           <tbody>{voidedInvoices.map(invoice => <tr key={invoice.id}>
             <td>{state.invoices.some((candidate: any) => candidate.id === invoice.id) ? <button className="btn s sm" onClick={() => openInvoice(String(invoice.id))}>{invoice.number}</button> : <b>{invoice.number}</b>}</td>
-            <td>{formatDate(invoice.voided_at)}</td>
+            <td>{invoice.voided_at ? formatDate(invoice.voided_local_date || invoice.voided_at) : 'Date unavailable'}</td>
             <td>{state.clientIds.includes(invoice.client_id) ? <button className="btn s sm" onClick={() => viewClient(invoice.client_id)}>{invoice.client_name || '—'}</button> : invoice.client_name || '—'}</td>
             <td>{invoice.business_name || '—'}</td><td>{invoice.void_reason || '—'}</td>
             <td className="r">{currencyAmount(invoice.amount, currency)}</td>
@@ -154,7 +164,7 @@ export function reports() {
                 {/* <span className="mut">{invoice.currency}</span> */}
               </td>
               <td>{state.clientIds.includes(invoice.client_id) ? <button className="btn s sm" onClick={() => viewClient(invoice.client_id)}>{invoice.client_name || '—'}</button> : invoice.client_name || '—'}</td>
-              <td>{formatDate(invoice.due_date)}</td>
+              <td>{formatDueDate(invoice.due_date)}</td>
               <td className="r">{currencyAmount(invoice.outstanding, invoice.currency)}</td>
               <td className="r">{invoice.currency}</td>
             </tr>) : <tr>
@@ -165,6 +175,7 @@ export function reports() {
       </div>
       <div className="card tbw" style={{overflowX: 'auto'}}>
         <h2>Payment register</h2>
+        <button className="btn s sm" type="button" onClick={() => exportReportCsv('payments')}>Export payments CSV</button>
         <table style={{width: '100%', whiteSpace: 'nowrap', borderCollapse: 'collapse' }}><thead><tr><th>Date</th><th>Invoice</th><th className="r">Amount</th><th className="r">Method</th></tr></thead>
           <tbody>{report.payments.length ? report.payments.map((payment: any) => 
             <tr key={payment.id}>
@@ -182,15 +193,17 @@ export function reports() {
     {report && 
     <div className="card tbw report-section">
       <h2>Recurring forecast</h2>
-      <table><thead><tr><th>Client</th><th>Service</th><th>Next run</th><th>Duration</th><th className="r">Amount</th></tr></thead>
+      <p className="mut">Only active schedules generate future invoices.</p>
+      <table><thead><tr><th>Client</th><th>Service</th><th>Status</th><th>Next run</th><th>Duration</th><th className="r">Amount</th></tr></thead>
         <tbody>{report.recurring.length ? report.recurring.map((schedule: any) => 
           <tr key={schedule.id}>
             <td>{schedule.client_name || '—'}</td>
             <td>{schedule.description}</td>
+            <td>{schedule.status ? `${String(schedule.status).charAt(0).toUpperCase()}${String(schedule.status).slice(1)}` : 'Unknown'}</td>
             <td>{formatDate(schedule.next_run_at)}</td>
             <td>{schedule.end_at ? `Ends ${formatDate(schedule.end_at)}` : 'Perpetual'}</td>
             <td className="r">{currencyAmount(schedule.amount, schedule.currency_code)}</td>
-          </tr>) : <tr><td colSpan={5} className="mut">No recurring services are scheduled.</td></tr>}
+          </tr>) : <tr><td colSpan={6} className="mut">No recurring services match these filters.</td></tr>}
         </tbody>
       </table>
     </div>}
